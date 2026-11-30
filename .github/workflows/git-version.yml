@@ -71,7 +71,7 @@ jobs:
   tag:
     name: Update Version and Tag
     needs: git_version
-    runs-on: macos-15
+    runs-on: ubuntu-22.04
     if: github.ref == 'refs/heads/main'
     
     outputs:

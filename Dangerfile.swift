@@ -9,10 +9,6 @@ import Foundation
 
 Validator.shared.validate()
 
-// MARK: Lint
-
-SwiftLint.lint(configFile: ".swiftlint.yml")
-
 // MARK: Validation rules
 
 internal class Validator {
@@ -193,8 +189,13 @@ fileprivate extension UnitTestValidator {
     }
 
     func checkUnitTestCoverage() {
+        let resultBundle = "Example/fastlane/test_output/Example.xcresult"
+        guard FileManager.default.fileExists(atPath: resultBundle) else {
+            return
+        }
+
         Coverage.xcodeBuildCoverage(
-            .xcresultBundle("Example/fastlane/test_output/Example.xcresult"),
+            .xcresultBundle(resultBundle),
             minimumCoverage: 70
         )
     }

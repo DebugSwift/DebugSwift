@@ -1,0 +1,53 @@
+name: CI and Danger
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    # Keep the existing check name so branch protection keeps recognizing it.
+    name: CI Build, Tests & Danger
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout pull request code
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '26.0.1'
+
+      - name: Install SwiftLint
+        run: |
+          if ! command -v swiftlint >/dev/null 2>&1; then
+            brew install swiftlint
+          fi
+
+      - name: Run SwiftLint
+        run: swiftlint lint --config .swiftlint.yml
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+
+      - name: Run Fastlane tests
+        run: |
+          cd Example
+          bundle install
+          bundle exec fastlane test
+
+      - name: Check code coverage
+        run: |
+          xcrun xccov view --report --json Example/fastlane/test_output/Example.xcresult > "$RUNNER_TEMP/coverage.json"
+          python3 -c 'import json, sys; coverage = 100 * float(json.load(open(sys.argv[1]))["lineCoverage"]); print(f"Code coverage: {coverage:.2f}%"); sys.exit(0 if coverage >= 70 else 1)' "$RUNNER_TEMP/coverage.json"
