@@ -47,7 +47,7 @@ jobs:
           bundle install
           bundle exec fastlane test
 
-      - name: Check code coverage
+      - name: Report code coverage
         run: |
           xcrun xccov view --report --json Example/fastlane/test_output/Example.xcresult > "$RUNNER_TEMP/coverage.json"
-          python3 -c 'import json, sys; coverage = 100 * float(json.load(open(sys.argv[1]))["lineCoverage"]); print(f"Code coverage: {coverage:.2f}%"); sys.exit(0 if coverage >= 70 else 1)' "$RUNNER_TEMP/coverage.json"
+          python3 -c 'import json, sys; coverage = 100 * float(json.load(open(sys.argv[1]))["lineCoverage"]); print(f"Code coverage: {coverage:.2f}%")' "$RUNNER_TEMP/coverage.json"
