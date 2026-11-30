@@ -1,4 +1,4 @@
-name: CI and Danger
+name: Danger
 
 on:
   pull_request_target:
@@ -8,9 +8,12 @@ on:
   pull_request_review:
     types: [submitted]
 
+permissions:
+  contents: read
+
 jobs:
-  ci:
-    name: CI Build, Tests & Danger
+  danger:
+    name: Danger
     if: |
       github.event.pull_request.head.repo.full_name == github.repository ||
       (github.event_name == 'pull_request_review' && github.event.review.state == 'approved') ||
@@ -23,23 +26,18 @@ jobs:
     runs-on: macos-15
 
     steps:
-      - name: Checkout repository
+      # pull_request_target uses trusted base-branch code; never check out the PR head here.
+      - name: Checkout trusted base repository
         uses: actions/checkout@v6
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up Xcode
         uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: '16.4'
 
-      - name: Run Fastlane tests
-        run: |
-          cd Example
-          bundle install
-          bundle exec fastlane test
-      
       - name: Setup Danger
         run: |
           git clone https://github.com/DebugSwift/DangerSwift && rm -rf DangerSwift/.git Readme.md
@@ -48,7 +46,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: '22'
 
       - name: Danger Stage
         run: |
@@ -58,4 +56,4 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DANGER_GITHUB_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          DANGER_SWIFT_NO_UPDATE_CHECK: "1"
+          DANGER_SWIFT_NO_UPDATE_CHECK: '1'
