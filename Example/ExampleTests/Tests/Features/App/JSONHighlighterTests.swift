@@ -69,6 +69,15 @@ final class JSONHighlighterTests: XCTestCase {
         XCTAssertEqual((props["nested"] as? [String: Any])?["a"] as? Int, 1)
     }
 
+    func testPayload_doesNotChangeDecimalDigits() {
+        // When
+        let json = JSONHighlighter.prettyJSON(for: makeEvent(properties: ["price": "9.99"]))
+
+        // Then
+        XCTAssertTrue(json.contains("9.99"))
+        XCTAssertFalse(json.contains("9.9900000"))
+    }
+
     func testPayload_isPrettyPrintedWithSortedKeysAndUnescapedSlashes() {
         // Given
         let event = makeEvent(properties: ["b": "a/b", "a": "x"])

@@ -59,7 +59,8 @@ enum JSONHighlighter {
             return nested
         }
         if let int = Int(string) { return int }
-        if let double = Double(string), double.isFinite { return double }
+        // NSDecimalNumber keeps "9.99" as 9.99 instead of 9.9900000000000002.
+        if let double = Double(string), double.isFinite { return NSDecimalNumber(string: string) }
         return string
     }
 

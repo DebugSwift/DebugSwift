@@ -10,6 +10,9 @@ import Foundation
 import UIKit
 
 final class NetworkViewControllerDetail: BaseTableController {
+    /// Bodies above this many bytes are not parsed for the item-count badge.
+    static let badgeCountSizeLimit = 100_000
+
     private var model: HttpModel
     private var sections: [DetailSection] = []
     private var filteredSections: [DetailSection] = []
@@ -343,7 +346,10 @@ final class NetworkViewControllerDetail: BaseTableController {
     }
     
     private func showRawBody(_ data: Data?, title: String, headers: [String: Any]?, isRequest: Bool) {
-        let vc = RawBodyViewController(data: data, headers: headers, title: title, isRequest: isRequest)
+        let vc = RawBodyViewController(
+            data: data, headers: headers, title: title, isRequest: isRequest,
+            endpoint: model.url.map { "\(model.method ?? "") \($0.absoluteString)".trimmingCharacters(in: .whitespaces) }
+        )
         navigationController?.pushViewController(vc, animated: true)
     }
 
@@ -491,7 +497,8 @@ extension NetworkViewControllerDetail {
             
             let responseDataToUse = model.decryptedResponseData ?? model.responseData
             if let responseData = responseDataToUse, !responseData.isEmpty {
-                let bodyCount = countBodyItems(data: responseData)
+                // Parsing a big body just for a badge blocks the main thread while the screen opens.
+                let bodyCount = responseData.count <= NetworkViewControllerDetail.badgeCountSizeLimit ? countBodyItems(data: responseData) : 0
                 let badge = bodyCount > 0 ? "\(bodyCount)" : nil
                 responseItems.append(DetailItem(title: "Browse Response Body", action: .showResponseBody, badge: badge))
                 responseItems.append(DetailItem(title: "Raw Response", action: .showResponseBodyRaw))
