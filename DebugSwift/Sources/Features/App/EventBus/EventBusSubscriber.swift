@@ -19,16 +19,45 @@ final class EventBusSubscriber: @unchecked Sendable {
 
     let bus = EventBus()
     private var listeners: [UUID: (DebugEvent) -> Void] = [:]
+    private let lock = NSLock()
 
     private init() {
         // Shared singleton.
     }
 
+    /// Thread-safe snapshot of the buffered events.
+    var events: [DebugEvent] {
+        lock.lock()
+        defer { lock.unlock() }
+        return bus.events
+    }
+
+    /// Thread-safe removal of all buffered events.
+    func clearEvents() {
+        lock.lock()
+        bus.clear()
+        lock.unlock()
+    }
+
     /// Publish an event and notify all listeners.
+    ///
+    /// Safe to call from any queue. Listeners are always invoked on the main
+    /// queue: synchronously when already on main, asynchronously otherwise.
     func publish(_ event: DebugEvent) {
+        lock.lock()
         bus.publish(event)
-        for listener in listeners.values {
-            listener(event)
+        let currentListeners = Array(listeners.values)
+        lock.unlock()
+
+        let notify = {
+            for listener in currentListeners {
+                listener(event)
+            }
+        }
+        if Thread.isMainThread {
+            notify()
+        } else {
+            DispatchQueue.main.async(execute: notify)
         }
     }
 
@@ -37,18 +66,24 @@ final class EventBusSubscriber: @unchecked Sendable {
     @discardableResult
     func subscribe(_ listener: @escaping (DebugEvent) -> Void) -> UUID {
         let token = UUID()
+        lock.lock()
         listeners[token] = listener
+        lock.unlock()
         return token
     }
 
     /// Remove a previously-registered listener by its token. No-op if the
     /// token is unknown.
     func unsubscribe(_ token: UUID) {
+        lock.lock()
+        defer { lock.unlock() }
         listeners[token] = nil
     }
 
     /// Remove all listeners.
     func unsubscribeAll() {
+        lock.lock()
+        defer { lock.unlock() }
         listeners.removeAll()
     }
 }

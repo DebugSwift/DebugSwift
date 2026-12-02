@@ -87,7 +87,7 @@ final class EventTimelineViewController: BaseTableController {
     }
 
     private func refreshDisplayedEvents() {
-        let all = subscriber.bus.events
+        let all = subscriber.events
         displayedEvents = selectedFilter.filter(all)
         tableView.reloadData()
     }
@@ -95,7 +95,7 @@ final class EventTimelineViewController: BaseTableController {
     // MARK: - Actions
 
     @objc private func clearEvents() {
-        subscriber.bus.clear()
+        subscriber.clearEvents()
         displayedEvents = []
         tableView.reloadData()
     }
@@ -120,6 +120,12 @@ final class EventTimelineViewController: BaseTableController {
 
     override func tableView(_: UITableView, heightForRowAt _: IndexPath) -> CGFloat {
         80.0
+    }
+
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        let event = displayedEvents[indexPath.row]
+        navigationController?.pushViewController(EventDetailViewController(event: event), animated: true)
     }
 
     // MARK: - Cell configuration
@@ -198,6 +204,7 @@ final class EventTimelineViewController: BaseTableController {
         case .app: return .systemTeal
         case .resources: return .systemIndigo
         case .security: return .systemRed
+        case .analytics: return .systemPink
         }
     }
 }
@@ -294,6 +301,7 @@ private extension EventTimelineViewController {
         case app
         case resources
         case security
+        case analytics
 
         var title: String {
             switch self {
@@ -304,6 +312,7 @@ private extension EventTimelineViewController {
             case .app: "App"
             case .resources: "Resources"
             case .security: "Security"
+            case .analytics: "Analytics"
             }
         }
 
@@ -316,6 +325,7 @@ private extension EventTimelineViewController {
             case .app: return .app
             case .resources: return .resources
             case .security: return .security
+            case .analytics: return .analytics
             }
         }
 

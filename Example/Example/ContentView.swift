@@ -97,6 +97,17 @@ struct ContentView: View {
                     .padding(.vertical, 4)
                 }
 
+                NavigationLink(destination: AnalyticsEventsDemoView()) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Analytics Events Demo")
+                            .font(.headline)
+                        Text("Log events into the Event Timeline with DebugSwift.Events.log")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    .padding(.vertical, 4)
+                }
+
                 NavigationLink(destination: BacktraceDemoView()) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Backtrace Capture Demo")
