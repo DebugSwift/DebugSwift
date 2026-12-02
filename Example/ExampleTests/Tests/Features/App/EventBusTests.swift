@@ -157,8 +157,9 @@ final class EventBusTests: XCTestCase {
         // Given
         let domains = DebugDomain.allCases
 
-        // Then — six debug domains
-        XCTAssertEqual(domains.count, 6)
+        // Then — seven debug domains
+        XCTAssertEqual(domains.count, 7)
+        XCTAssertTrue(domains.contains(.analytics))
         XCTAssertTrue(domains.contains(.network))
         XCTAssertTrue(domains.contains(.performance))
         XCTAssertTrue(domains.contains(.interface))

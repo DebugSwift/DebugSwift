@@ -17,6 +17,7 @@ public enum DebugDomain: String, Equatable, CaseIterable {
     case app
     case resources
     case security
+    case analytics
 }
 
 /// A single debug event collected by the event bus.
@@ -25,12 +26,29 @@ public struct DebugEvent: Equatable {
     public let timestamp: Date
     public let domain: DebugDomain
     public let summary: String
+    /// Optional short title (e.g. the analytics event name).
+    public let title: String?
+    /// Optional origin of the event (e.g. the SDK or destination).
+    public let source: String?
+    /// Optional payload; values are stringified, see `DebugSwift.Events`.
+    public let properties: [String: String]
 
-    public init(id: UUID = UUID(), timestamp: Date, domain: DebugDomain, summary: String) {
+    public init(
+        id: UUID = UUID(),
+        timestamp: Date,
+        domain: DebugDomain,
+        summary: String,
+        title: String? = nil,
+        source: String? = nil,
+        properties: [String: String] = [:]
+    ) {
         self.id = id
         self.timestamp = timestamp
         self.domain = domain
         self.summary = summary
+        self.title = title
+        self.source = source
+        self.properties = properties
     }
 }
 
@@ -63,9 +81,17 @@ public final class EventBus {
         events.filter { $0.domain == domain }
     }
 
-    /// Filter events by case-insensitive summary text.
+    /// Filter events by case-insensitive text, matching the summary, title,
+    /// source, and property keys/values.
     public func filtered(by text: String) -> [DebugEvent] {
-        events.filter { $0.summary.localizedCaseInsensitiveContains(text) }
+        events.filter { event in
+            event.summary.localizedCaseInsensitiveContains(text)
+                || event.title?.localizedCaseInsensitiveContains(text) == true
+                || event.source?.localizedCaseInsensitiveContains(text) == true
+                || event.properties.contains {
+                    $0.key.localizedCaseInsensitiveContains(text) || $0.value.localizedCaseInsensitiveContains(text)
+                }
+        }
     }
 
     /// Events at or after the given date.

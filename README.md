@@ -64,6 +64,7 @@ DebugSwift
 - **Device Info:** App version, build, device details, and more
 - **APNS Tokens:** Easy access and copying of push notification tokens
 - **Custom Actions:** Add your own debugging actions and info
+- **Event Timeline:** Unified stream of debug events, including your own analytics events
 
 ### 🎨 Interface Tools
 - **Grid Overlay:** Visual alignment grid with customizable colors and opacity
@@ -425,6 +426,31 @@ DebugSwift.App.shared.customAction = {
     ]
 }
 ```
+
+### Analytics Events
+
+Log your app's analytics events into the Event Timeline (DebugSwift → App → Event
+Timeline) to check what was sent, and with which properties, without reading console
+logs. Events appear under the **Analytics** filter; tap any event to see its source,
+time and payload as syntax-coloured JSON, and copy it.
+
+```swift
+// Anywhere in the app, typically inside your own analytics wrapper:
+DebugSwift.Events.log(
+    name: "purchase_completed",
+    source: "Firebase",            // free text: the SDK or destination (optional)
+    properties: ["item_id": "sku_42", "value": 9.99]
+)
+
+// Stop recording (defaults to true):
+DebugSwift.Events.isEnabled = false
+```
+
+- Callable from any queue; listeners are notified on the main queue.
+- Property values are stringified (`nil`/`NSNull` become `null`); nested dictionaries
+  and arrays become JSON with sorted keys.
+- Events are kept in the in-memory Event Timeline buffer (5,000 events).
+- The Example app has an "Analytics Events Demo" screen that logs sample events.
 
 ### Custom Request Logging (gRPC and other non-URLSession transports)
 
