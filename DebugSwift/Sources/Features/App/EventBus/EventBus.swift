@@ -20,6 +20,14 @@ public enum DebugDomain: String, Equatable, CaseIterable {
     case analytics
 }
 
+enum DebugEventPropertyKind: Equatable {
+    case string
+    case number
+    case bool
+    case null
+    case json
+}
+
 /// A single debug event collected by the event bus.
 public struct DebugEvent: Equatable {
     public let id: UUID
@@ -32,6 +40,7 @@ public struct DebugEvent: Equatable {
     public let source: String?
     /// Optional payload; values are stringified, see `DebugSwift.Events`.
     public let properties: [String: String]
+    let propertyKinds: [String: DebugEventPropertyKind]
 
     public init(
         id: UUID = UUID(),
@@ -42,6 +51,28 @@ public struct DebugEvent: Equatable {
         source: String? = nil,
         properties: [String: String] = [:]
     ) {
+        self.init(
+            id: id,
+            timestamp: timestamp,
+            domain: domain,
+            summary: summary,
+            title: title,
+            source: source,
+            properties: properties,
+            propertyKinds: [:]
+        )
+    }
+
+    init(
+        id: UUID = UUID(),
+        timestamp: Date,
+        domain: DebugDomain,
+        summary: String,
+        title: String? = nil,
+        source: String? = nil,
+        properties: [String: String] = [:],
+        propertyKinds: [String: DebugEventPropertyKind]
+    ) {
         self.id = id
         self.timestamp = timestamp
         self.domain = domain
@@ -49,6 +80,7 @@ public struct DebugEvent: Equatable {
         self.title = title
         self.source = source
         self.properties = properties
+        self.propertyKinds = propertyKinds
     }
 }
 

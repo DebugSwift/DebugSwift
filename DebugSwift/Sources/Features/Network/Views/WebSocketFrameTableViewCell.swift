@@ -172,19 +172,28 @@ final class WebSocketFrameTableViewCell: UITableViewCell {
         }
         
         // Payload preview - prioritize JSON formatting
+        let payloadPreview: String
         if frame.isJSON {
-            payloadPreviewLabel.text = frame.prettyPrintedJSON ?? frame.payloadString ?? frame.payloadPreview
+            payloadPreview = frame.prettyPrintedJSON ?? frame.payloadString ?? frame.payloadPreview
         } else {
-            payloadPreviewLabel.text = frame.payloadString ?? frame.payloadPreview
+            payloadPreview = frame.payloadString ?? frame.payloadPreview
         }
-        
-        // Adjust text color and type label based on content
-        if frame.effectiveType == .binary {
-            payloadPreviewLabel.textColor = .systemGray
-        } else if frame.isJSON {
-            payloadPreviewLabel.textColor = .systemGreen
-        } else {
+        if frame.isJSON,
+           frame.payloadSize <= RawBodyFormatter.defaultHighlightLimit,
+           let font = payloadPreviewLabel.font,
+           let highlighted = JSONHighlighter.attributedStringIfJSON(from: payloadPreview, font: font) {
             payloadPreviewLabel.textColor = .white
+            payloadPreviewLabel.attributedText = highlighted
+        } else {
+            payloadPreviewLabel.text = payloadPreview
+            // Keep the existing single-colour preview when syntax highlighting is skipped.
+            if frame.effectiveType == .binary {
+                payloadPreviewLabel.textColor = .systemGray
+            } else if frame.isJSON {
+                payloadPreviewLabel.textColor = .systemGreen
+            } else {
+                payloadPreviewLabel.textColor = .white
+            }
         }
     }
     
@@ -223,4 +232,4 @@ final class WebSocketFrameTableViewCell: UITableViewCell {
         payloadPreviewLabel.textColor = .white
         containerView.backgroundColor = .darkGray.withAlphaComponent(0.3)
     }
-} 
+}

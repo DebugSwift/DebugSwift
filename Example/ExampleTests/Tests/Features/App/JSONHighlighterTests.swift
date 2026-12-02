@@ -12,14 +12,20 @@ final class JSONHighlighterTests: XCTestCase {
 
     // MARK: - Helpers
 
-    private func makeEvent(properties: [String: String], title: String? = "evt", source: String? = "Src") -> DebugEvent {
+    private func makeEvent(
+        properties: [String: String],
+        propertyKinds: [String: DebugEventPropertyKind] = [:],
+        title: String? = "evt",
+        source: String? = "Src"
+    ) -> DebugEvent {
         DebugEvent(
             timestamp: Date(timeIntervalSince1970: 0),
             domain: .analytics,
             summary: "Src · evt",
             title: title,
             source: source,
-            properties: properties
+            properties: properties,
+            propertyKinds: propertyKinds
         )
     }
 
@@ -54,6 +60,9 @@ final class JSONHighlighterTests: XCTestCase {
         let event = makeEvent(properties: [
             "price": "9.99", "count": "3", "ok": "true", "gone": "null",
             "name": "sku_42", "nested": #"{"a":1}"#
+        ], propertyKinds: [
+            "price": .number, "count": .number, "ok": .bool, "gone": .null,
+            "nested": .json
         ])
 
         // When
@@ -67,6 +76,47 @@ final class JSONHighlighterTests: XCTestCase {
         XCTAssertTrue(props["gone"] is NSNull)
         XCTAssertEqual(props["name"] as? String, "sku_42")
         XCTAssertEqual((props["nested"] as? [String: Any])?["a"] as? Int, 1)
+    }
+
+    func testPayload_keepsStringsThatLookLikeJSONValuesAsStrings() throws {
+        let event = makeEvent(properties: [
+            "trueText": "true",
+            "falseText": "false",
+            "nullText": "null",
+            "numberText": "123",
+            "jsonText": #"{"nested":true}"#
+        ])
+
+        let object = try parse(JSONHighlighter.prettyJSON(for: event))
+        let props = try XCTUnwrap(object["properties"] as? [String: Any])
+
+        XCTAssertEqual(props["trueText"] as? String, "true")
+        XCTAssertEqual(props["falseText"] as? String, "false")
+        XCTAssertEqual(props["nullText"] as? String, "null")
+        XCTAssertEqual(props["numberText"] as? String, "123")
+        XCTAssertEqual(props["jsonText"] as? String, #"{"nested":true}"#)
+    }
+
+    func testPayload_preservesKindsFromLoggedValues() throws {
+        let values: [String: Any] = [
+            "bool": true,
+            "count": 3,
+            "null": NSNull(),
+            "nested": ["ok": false, "items": ["x", 2]]
+        ]
+        let event = makeEvent(
+            properties: values.mapValues(DebugSwift.Events.stringify),
+            propertyKinds: values.mapValues(DebugSwift.Events.propertyKind)
+        )
+
+        let object = try parse(JSONHighlighter.prettyJSON(for: event))
+        let props = try XCTUnwrap(object["properties"] as? [String: Any])
+        XCTAssertEqual(props["bool"] as? Bool, true)
+        XCTAssertEqual(props["count"] as? Int, 3)
+        XCTAssertTrue(props["null"] is NSNull)
+        let nested = try XCTUnwrap(props["nested"] as? [String: Any])
+        XCTAssertEqual(nested["ok"] as? Bool, false)
+        XCTAssertEqual((nested["items"] as? [Any])?.last as? Int, 2)
     }
 
     func testPayload_doesNotChangeDecimalDigits() {
@@ -169,5 +219,13 @@ final class JSONHighlighterTests: XCTestCase {
         // Then
         XCTAssertNotEqual(numberColor, stringColor)
         XCTAssertNotEqual(keyColor, stringColor)
+    }
+
+    func testAttributedStringIfJSON_requiresValidJSON() {
+        let font = UIFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        let json = #"{"a":1}"#
+
+        XCTAssertEqual(JSONHighlighter.attributedStringIfJSON(from: json, font: font)?.string, json)
+        XCTAssertNil(JSONHighlighter.attributedStringIfJSON(from: "plain text", font: font))
     }
 }

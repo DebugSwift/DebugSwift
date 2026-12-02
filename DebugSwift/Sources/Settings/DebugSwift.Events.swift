@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import CoreFoundation
 
 // MARK: - Event Timeline
 
@@ -53,13 +54,15 @@ extension DebugSwift {
             guard isEnabled else { return }
 
             let summary = source.map { "\($0) · \(name)" } ?? name
+            let propertyRepresentations = properties.mapValues(propertyRepresentation)
             let event = DebugEvent(
                 timestamp: Date(),
                 domain: .analytics,
                 summary: summary,
                 title: name,
                 source: source,
-                properties: properties.mapValues(stringify)
+                properties: propertyRepresentations.mapValues { $0.string },
+                propertyKinds: propertyRepresentations.mapValues { $0.kind }
             )
             EventBusSubscriber.shared.publish(event)
         }
@@ -67,24 +70,37 @@ extension DebugSwift {
         // MARK: - Stringification
 
         static func stringify(_ value: Any) -> String {
-            if let string = value as? String { return string }
-            if value is NSNull { return "null" }
+            propertyRepresentation(value).string
+        }
+
+        static func propertyKind(_ value: Any) -> DebugEventPropertyKind {
+            propertyRepresentation(value).kind
+        }
+
+        private static func propertyRepresentation(_ value: Any) -> (string: String, kind: DebugEventPropertyKind) {
+            if let string = value as? String { return (string, .string) }
+            if value is NSNull { return ("null", .null) }
 
             let mirror = Mirror(reflecting: value)
             if mirror.displayStyle == .optional {
-                guard let wrapped = mirror.children.first?.value else { return "null" }
-                return stringify(wrapped)
+                guard let wrapped = mirror.children.first?.value else { return ("null", .null) }
+                return propertyRepresentation(wrapped)
             }
-            if let bool = value as? Bool { return bool ? "true" : "false" }
+            if let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() {
+                return (number.boolValue ? "true" : "false", .bool)
+            }
+            if let bool = value as? Bool { return (bool ? "true" : "false", .bool) }
 
             if value is [String: Any] || value is [Any] {
-                let object = jsonObject(value)
-                if let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .fragmentsAllowed]),
-                   let json = String(data: data, encoding: .utf8) {
-                    return json
+                if let json = jsonString(value) {
+                    return (json, .json)
                 }
             }
-            return String(describing: value)
+            if let number = value as? NSNumber {
+                let string = number.stringValue
+                return (string, isJSONNumber(string) ? .number : .string)
+            }
+            return (String(describing: value), .string)
         }
 
         /// Converts arbitrary values into something `JSONSerialization` accepts.
@@ -102,6 +118,22 @@ extension DebugSwift {
             if let int = value as? Int { return int }
             if let double = value as? Double, double.isFinite { return double }
             return String(describing: value)
+        }
+
+        private static func jsonString(_ value: Any) -> String? {
+            let object = jsonObject(value)
+            guard let data = try? JSONSerialization.data(
+                withJSONObject: object,
+                options: [.sortedKeys, .fragmentsAllowed]
+            ) else { return nil }
+            return String(data: data, encoding: .utf8)
+        }
+
+        private static func isJSONNumber(_ value: String) -> Bool {
+            guard let data = value.data(using: .utf8),
+                  let number = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) as? NSNumber,
+                  CFGetTypeID(number) != CFBooleanGetTypeID() else { return false }
+            return true
         }
     }
 }
