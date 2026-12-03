@@ -28,13 +28,13 @@ struct AnalyticsEventsDemoView: View {
                 Label("Log analytics event", systemImage: "chart.bar.fill")
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.borderedProminent)
+            .analyticsEventsButtonStyle(prominent: true)
 
             Button(action: logScreenView) {
                 Label("Log screen view", systemImage: "rectangle.on.rectangle")
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.bordered)
+            .analyticsEventsButtonStyle(prominent: false)
 
             Text("Events logged: \(count)")
                 .font(.footnote)
@@ -70,5 +70,20 @@ struct AnalyticsEventsDemoView: View {
             source: "Example",
             properties: ["screen": "AnalyticsEventsDemoView"]
         )
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func analyticsEventsButtonStyle(prominent: Bool) -> some View {
+        if #available(iOS 15.0, *) {
+            if prominent {
+                self.buttonStyle(.borderedProminent)
+            } else {
+                self.buttonStyle(.bordered)
+            }
+        } else {
+            self.buttonStyle(.automatic)
+        }
     }
 }
