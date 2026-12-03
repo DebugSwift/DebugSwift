@@ -903,7 +903,20 @@ final class ReplayResponseViewController: BaseController {
         responseText += "═══════════════════════════════════════\n"
         
         let formattedString = data.formattedString()
-        textView.text = responseText + formattedString
+        let font = textView.font ?? .monospacedSystemFont(ofSize: 12, weight: .regular)
+        let attributedResponse = NSMutableAttributedString(
+            string: responseText,
+            attributes: [.font: font, .foregroundColor: UIColor.white]
+        )
+        if let highlightedBody = JSONHighlighter.attributedStringIfJSON(from: formattedString, font: font) {
+            attributedResponse.append(highlightedBody)
+        } else {
+            attributedResponse.append(NSAttributedString(
+                string: formattedString,
+                attributes: [.font: font, .foregroundColor: UIColor.white]
+            ))
+        }
+        textView.attributedText = attributedResponse
     }
     
     @objc private func closeTapped() {
@@ -968,7 +981,12 @@ final class DetailInfoCell: UITableViewCell {
     
     func configure(title: String, value: String) {
         titleLabel.text = title
-        valueLabel.text = value
+        if let font = valueLabel.font,
+           let highlighted = JSONHighlighter.attributedStringIfJSON(from: value, font: font, requireContainer: true) {
+            valueLabel.attributedText = highlighted
+        } else {
+            valueLabel.text = value
+        }
     }
 }
 

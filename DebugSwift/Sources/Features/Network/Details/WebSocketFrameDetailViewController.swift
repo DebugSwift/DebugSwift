@@ -262,7 +262,12 @@ final class WebSocketFrameDetailViewController: BaseController {
         case 0: // Pretty
             payloadTextView.isHidden = false
             if let prettyJSON = frame.prettyPrintedJSON {
-                payloadTextView.text = prettyJSON
+                if let font = payloadTextView.font,
+                   let highlighted = JSONHighlighter.attributedStringIfJSON(from: prettyJSON, font: font) {
+                    payloadTextView.attributedText = highlighted
+                } else {
+                    payloadTextView.text = prettyJSON
+                }
             } else if let payloadString = frame.payloadString {
                 payloadTextView.text = payloadString
             } else {
@@ -374,4 +379,4 @@ final class WebSocketFrameDetailViewController: BaseController {
         let navController = UINavigationController(rootViewController: resendController)
         present(navController, animated: true)
     }
-} 
+}

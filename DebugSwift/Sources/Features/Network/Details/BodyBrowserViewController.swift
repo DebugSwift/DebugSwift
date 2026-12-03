@@ -7,15 +7,21 @@
 
 import UIKit
 
+private struct BodyBrowserItem {
+    let key: String
+    let value: String
+    let valueKind: JSONHighlighter.TokenKind?
+}
+
 final class BodyBrowserViewController: BaseTableController {
     private let data: Data?
     private let bodyTitle: String
     private let isRequest: Bool
     
-    private var items: [(key: String, value: String)] = []
+    private var items: [BodyBrowserItem] = []
     private var isStructuredData = false
     private var searchController: UISearchController?
-    private var filteredItems: [(key: String, value: String)] = []
+    private var filteredItems: [BodyBrowserItem] = []
     
     private lazy var textView: UITextView = {
         let textView = UITextView()
@@ -122,8 +128,8 @@ final class BodyBrowserViewController: BaseTableController {
         }
     }
     
-    private func flattenJSON(dictionary: [String: Any], prefix: String = "") -> [(key: String, value: String)] {
-        var result: [(key: String, value: String)] = []
+    private func flattenJSON(dictionary: [String: Any], prefix: String = "") -> [BodyBrowserItem] {
+        var result: [BodyBrowserItem] = []
         
         let sortedKeys = dictionary.keys.sorted()
         for key in sortedKeys {
@@ -135,17 +141,18 @@ final class BodyBrowserViewController: BaseTableController {
             } else if let array = value as? [Any] {
                 result.append(contentsOf: flattenJSONArray(array: array, prefix: fullKey))
             } else if let value = value {
-                result.append((key: fullKey, value: "\(value)"))
+                let displayValue = JSONHighlighter.displayValue(value)
+                result.append(BodyBrowserItem(key: fullKey, value: displayValue.text, valueKind: displayValue.kind))
             } else {
-                result.append((key: fullKey, value: "null"))
+                result.append(BodyBrowserItem(key: fullKey, value: "null", valueKind: .null))
             }
         }
         
         return result
     }
     
-    private func flattenJSONArray(array: [Any], prefix: String = "") -> [(key: String, value: String)] {
-        var result: [(key: String, value: String)] = []
+    private func flattenJSONArray(array: [Any], prefix: String = "") -> [BodyBrowserItem] {
+        var result: [BodyBrowserItem] = []
         
         for (index, item) in array.enumerated() {
             let fullKey = prefix.isEmpty ? "[\(index)]" : "\(prefix)[\(index)]"
@@ -155,34 +162,35 @@ final class BodyBrowserViewController: BaseTableController {
             } else if let nestedArray = item as? [Any] {
                 result.append(contentsOf: flattenJSONArray(array: nestedArray, prefix: fullKey))
             } else {
-                result.append((key: fullKey, value: "\(item)"))
+                let displayValue = JSONHighlighter.displayValue(item)
+                result.append(BodyBrowserItem(key: fullKey, value: displayValue.text, valueKind: displayValue.kind))
             }
         }
         
         return result
     }
     
-    private func parseFormData(_ data: Data) -> [(key: String, value: String)]? {
+    private func parseFormData(_ data: Data) -> [BodyBrowserItem]? {
         guard let string = String(data: data, encoding: .utf8) else { return nil }
         
         // Check if it's URL-encoded form data
         let pairs = string.components(separatedBy: "&")
         guard pairs.count > 0 else { return nil }
         
-        var result: [(key: String, value: String)] = []
+        var result: [BodyBrowserItem] = []
         for pair in pairs {
             let components = pair.components(separatedBy: "=")
             if components.count == 2 {
                 let key = components[0].removingPercentEncoding ?? components[0]
                 let value = components[1].removingPercentEncoding ?? components[1]
-                result.append((key: key, value: value))
+                result.append(BodyBrowserItem(key: key, value: value, valueKind: nil))
             }
         }
         
         return result.isEmpty ? nil : result
     }
     
-    private func showStructuredData(items: [(key: String, value: String)]) {
+    private func showStructuredData(items: [BodyBrowserItem]) {
         self.items = items
         self.filteredItems = items
         self.isStructuredData = true
@@ -218,7 +226,12 @@ final class BodyBrowserViewController: BaseTableController {
             textView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
         
-        textView.text = text
+        if let font = textView.font,
+           let highlighted = JSONHighlighter.attributedStringIfJSON(from: text, font: font) {
+            textView.attributedText = highlighted
+        } else {
+            textView.text = text
+        }
         
         // Add long press gesture
         let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPressTextView))
@@ -320,7 +333,7 @@ final class BodyBrowserViewController: BaseTableController {
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "BodyKeyValueCell", for: indexPath) as! BodyKeyValueCell
         let item = filteredItems[indexPath.row]
-        cell.configure(key: item.key, value: item.value)
+        cell.configure(key: item.key, value: item.value, valueKind: item.valueKind)
         return cell
     }
 }
@@ -410,8 +423,13 @@ final class BodyKeyValueCell: UITableViewCell {
         ])
     }
     
-    func configure(key: String, value: String) {
-        keyLabel.text = key
-        valueLabel.text = value
+    func configure(key: String, value: String, valueKind: JSONHighlighter.TokenKind? = nil) {
+        if let valueKind {
+            keyLabel.attributedText = JSONHighlighter.attributedValue(key, kind: .key, font: keyLabel.font)
+            valueLabel.attributedText = JSONHighlighter.attributedValue(value, kind: valueKind, font: valueLabel.font)
+        } else {
+            keyLabel.text = key
+            valueLabel.text = value
+        }
     }
 }

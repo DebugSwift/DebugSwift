@@ -6,11 +6,11 @@
 //
 
 import UIKit
+import CoreFoundation
 
-// MARK: - Event Timeline
+// MARK: - JSON Display
 
-/// Builds the pretty-printed JSON payload of a `DebugEvent` and colours it
-/// by token kind for display in the event detail screen.
+/// Builds and colours JSON consistently across read-only debug views.
 enum JSONHighlighter {
 
     enum TokenKind: Equatable {
@@ -26,8 +26,9 @@ enum JSONHighlighter {
     // MARK: - Payload
 
     /// Pretty-printed JSON (sorted keys, unescaped slashes) describing the event.
-    /// Property values are stored stringified; numbers, booleans, `null` and
-    /// nested JSON are restored to their JSON types for display.
+    /// Property values are stored as strings for API compatibility. Values
+    /// logged by `DebugSwift.Events` retain their original JSON kinds, while
+    /// manually created events treat every property value as a string.
     static func prettyJSON(for event: DebugEvent) -> String {
         var object: [String: Any] = [
             "domain": event.domain.rawValue,
@@ -35,7 +36,12 @@ enum JSONHighlighter {
         ]
         if let title = event.title { object["title"] = title }
         if !event.properties.isEmpty {
-            object["properties"] = event.properties.mapValues(typedValue)
+            object["properties"] = Dictionary(
+                event.properties.map { key, value in
+                    (key, typedValue(value, kind: event.propertyKinds[key] ?? .string))
+                },
+                uniquingKeysWith: { first, _ in first }
+            )
         }
 
         let options: JSONSerialization.WritingOptions = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
@@ -46,22 +52,21 @@ enum JSONHighlighter {
         return json
     }
 
-    private static func typedValue(_ string: String) -> Any {
-        switch string {
-        case "true": return true
-        case "false": return false
-        case "null": return NSNull()
-        default: break
+    private static func typedValue(_ string: String, kind: DebugEventPropertyKind) -> Any {
+        switch kind {
+        case .string:
+            return string
+        case .bool:
+            return string == "true"
+        case .null:
+            return NSNull()
+        case .number, .json:
+            guard let data = string.data(using: .utf8),
+                  let value = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else {
+                return string
+            }
+            return value
         }
-        if let first = string.first, first == "{" || first == "[",
-           let data = string.data(using: .utf8),
-           let nested = try? JSONSerialization.jsonObject(with: data) {
-            return nested
-        }
-        if let int = Int(string) { return int }
-        // NSDecimalNumber keeps "9.99" as 9.99 instead of 9.9900000000000002.
-        if let double = Double(string), double.isFinite { return NSDecimalNumber(string: string) }
-        return string
     }
 
     // MARK: - Highlighting
@@ -75,6 +80,36 @@ enum JSONHighlighter {
             result.addAttribute(.foregroundColor, value: color(for: token.kind), range: token.range)
         }
         return result
+    }
+
+    /// Returns syntax-coloured text only when the full input is valid JSON.
+    static func attributedStringIfJSON(
+        from text: String,
+        font: UIFont,
+        requireContainer: Bool = false
+    ) -> NSAttributedString? {
+        guard let data = text.data(using: .utf8),
+              let value = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else {
+            return nil
+        }
+        if requireContainer, !(value is [String: Any] || value is [Any]) { return nil }
+        return attributedString(from: text, font: font)
+    }
+
+    static func attributedValue(_ value: String, kind: TokenKind, font: UIFont) -> NSAttributedString {
+        NSAttributedString(string: value, attributes: [.font: font, .foregroundColor: color(for: kind)])
+    }
+
+    static func displayValue(_ value: Any) -> (text: String, kind: TokenKind) {
+        if value is NSNull { return ("null", .null) }
+        if let string = value as? String { return (string, .string) }
+        if let number = value as? NSNumber {
+            if CFGetTypeID(number) == CFBooleanGetTypeID() {
+                return (number.boolValue ? "true" : "false", .bool)
+            }
+            return (number.stringValue, .number)
+        }
+        return (String(describing: value), .string)
     }
 
     static func color(for kind: TokenKind) -> UIColor {
