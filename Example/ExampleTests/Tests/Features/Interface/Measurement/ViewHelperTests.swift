@@ -9,7 +9,7 @@ import UIKit
 import XCTest
 @testable import DebugSwift
 
-/// 通过 UIKit 的透传契约复现整屏系统容器，不依赖私有类名或特定 iOS 版本。
+/// Reproduces full-screen system containers using UIKit's public hit-testing behavior across iOS versions.
 @MainActor
 final class ViewHelperTests: XCTestCase {
     private func makeRoot() -> UIView {
@@ -148,7 +148,7 @@ final class ViewHelperTests: XCTestCase {
     }
 }
 
-/// 与系统浮动导航容器一样，保留整屏 bounds，但空白区域不接收点击。
+/// Simulates a full-screen floating navigation container that lets touches pass through empty areas.
 private final class PassThroughMeasurementTestView: UIView {
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? { nil }
 }

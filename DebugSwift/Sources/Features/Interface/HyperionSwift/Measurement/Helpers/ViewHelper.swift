@@ -15,7 +15,7 @@ enum ViewHelper {
      */
     @MainActor
     static func findSubviews(in view: UIView, intersectingPoint point: CGPoint) -> [UIView] {
-        // 隐藏祖先、调试浮层及被父视图裁剪的区域，不应参与测量选取。
+        // Skip hidden view hierarchies, debug overlays, and points clipped by an ancestor.
         guard !view.isHidden, view.alpha > 0.01,
               !isDebugOverlay(view),
               !view.clipsToBounds || view.bounds.contains(point) else {
@@ -29,12 +29,12 @@ enum ViewHelper {
                   !isDebugOverlay(subView) else { continue }
 
             let pointInSubView = view.convert(point, to: subView)
-            // 保留对非交互 Label、图片及未裁剪的越界子视图的检查能力。
+            // Keep noninteractive labels, images, and unclipped subviews outside their parent's bounds selectable.
             potentialSelectionViews.append(contentsOf: findSubviews(in: subView, intersectingPoint: pointInSubView))
 
             guard subView.bounds.contains(pointInSubView), !shouldIgnoreForSelection(subView) else { continue }
-            // 系统浮动导航容器可能占满整屏，但在空白处主动让点击穿透。
-            // 忽略这种容器自身，避免它挡住下方业务控件的测量；仍允许选取其可见子视图。
+            // Full-screen floating navigation containers can let touches pass through empty areas.
+            // Skip the container at those points so views behind it and its visible children remain selectable.
             guard !subView.isUserInteractionEnabled || subView.hitTest(pointInSubView, with: nil) != nil else { continue }
             potentialSelectionViews.append(subView)
         }
@@ -51,7 +51,7 @@ enum ViewHelper {
     @MainActor
     static func view(_ view: UIView, surroundsPoint point: CGPoint, relativeTo coordinateView: UIView) -> Bool {
         guard view.superview != nil else { return false }
-        // 转换触点而非 frame 的外接矩形，兼容旋转、缩放和滚动后的 bounds。
+        // Check the converted point in local bounds to handle rotation, scaling, and scrolling.
         return view.bounds.contains(view.convert(point, from: coordinateView))
     }
 
@@ -75,7 +75,7 @@ enum ViewHelper {
         return isDebugOverlay(view)
     }
 
-    /// 调试覆盖层整棵子树均需排除；系统黑名单容器仍可继续检查其业务子控件。
+    /// Exclude the entire debug overlay subtree. Children of excluded system containers remain selectable.
     private static func isDebugOverlay(_ view: UIView) -> Bool {
         let className = NSStringFromClass(type(of: view))
         return className.hasPrefix("DebugSwift.") || className.hasPrefix("HyperionSwift.")
