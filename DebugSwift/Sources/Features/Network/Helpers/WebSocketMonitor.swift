@@ -118,11 +118,15 @@ final class WebSocketMonitor: NSObject, @unchecked Sendable {
         //    (NSURLSessionWebSocketMessage * _Nullable, NSError * _Nullable) -> Void
         typealias HandlerBlock = @convention(block) (AnyObject?, NSError?) -> Void
 
-        // 3) And our replacement block takes (self, handlerAsAnyObject)
-        let swizzleBlock: @convention(block) (AnyObject, AnyObject) -> Void = { [weak self] obj, rawHandler in
-            // Cast the raw handler to the concrete block type:
-            let originalHandler = unsafeBitCast(rawHandler, to: HandlerBlock.self)
-
+        // 3) And our replacement block takes (self, handler)
+        //
+        //    The handler arrives as a block that the caller (and Foundation) only guarantees for
+        //    the duration of this call, while `wrapped` below escapes and is invoked once the
+        //    message arrives. Declaring the parameter as an `@escaping` block makes the compiler
+        //    take its own heap copy of that block. Reading it with `unsafeBitCast` alone does not
+        //    retain it, which left a dangling handler behind and crashed in `_Block_copy` when the
+        //    message was delivered after the caller returned.
+        let swizzleBlock: @convention(block) (AnyObject, @escaping HandlerBlock) -> Void = { [weak self] obj, originalHandler in
             // Wrap it so we can intercept the incoming message/error
             let wrapped: HandlerBlock = { messageObj, error in
                 if let self = self,
