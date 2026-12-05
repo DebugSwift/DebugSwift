@@ -783,8 +783,8 @@ extension CustomHTTPProtocol: URLSessionTaskDelegate {
             
             Debug.print(#function)
             
-            if let handler = DebugSwift.Network.shared.authenticationChallengeHandler {
-                handler(challenge, completionHandler)
+            if let handler = DebugSwift.Network.shared.authenticationChallengeHandler,
+               handler(challenge, completionHandler) {
                 return
             }
             
@@ -813,8 +813,8 @@ extension CustomHTTPProtocol: URLSessionTaskDelegate {
             
             Debug.print(#function)
             
-            if let handler = DebugSwift.Network.shared.authenticationChallengeHandler {
-                handler(challenge, completionHandler)
+            if let handler = DebugSwift.Network.shared.authenticationChallengeHandler,
+               handler(challenge, completionHandler) {
                 return
             }
             
