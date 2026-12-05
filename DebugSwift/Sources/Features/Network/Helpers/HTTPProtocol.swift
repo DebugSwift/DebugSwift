@@ -783,6 +783,11 @@ extension CustomHTTPProtocol: URLSessionTaskDelegate {
             
             Debug.print(#function)
             
+            if let handler = DebugSwift.Network.shared.authenticationChallengeHandler {
+                handler(challenge, completionHandler)
+                return
+            }
+            
             // Forward to original delegate if available and implements the method
             if let originalDelegate = self.originalDelegate,
                originalDelegate.responds(to: #selector(URLSessionDelegate.urlSession(_:didReceive:completionHandler:))) {
@@ -807,6 +812,11 @@ extension CustomHTTPProtocol: URLSessionTaskDelegate {
             }
             
             Debug.print(#function)
+            
+            if let handler = DebugSwift.Network.shared.authenticationChallengeHandler {
+                handler(challenge, completionHandler)
+                return
+            }
             
             // Forward to original delegate if available and implements the method
             if let originalDelegate = self.originalDelegate as? URLSessionTaskDelegate,
