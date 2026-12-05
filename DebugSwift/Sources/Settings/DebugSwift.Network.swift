@@ -30,6 +30,10 @@ extension DebugSwift {
         public var onlyURLs = [String]()
         public var onlySchemes = CustomHTTPProtocolURLScheme.allCases.filter { $0 != .ws && $0 != .wss }
         public var delegate: CustomHTTPProtocolDelegate?
+        /// Handles authentication challenges for requests proxied by DebugSwift. Needed when a session delegate cannot be reached by DebugSwift (e.g. Alamofire).
+        /// Return `true` if you handled the challenge, calling the completion handler.
+        /// Return `false`, without calling it, to let DebugSwift continue with the registered delegate.
+        public var authenticationChallengeHandler: (@Sendable(URLAuthenticationChallenge, @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) -> Bool)?
         public var encryptionService: EncryptionServiceProtocol = EncryptionService.shared
         public var isDecryptionEnabled = false
         
