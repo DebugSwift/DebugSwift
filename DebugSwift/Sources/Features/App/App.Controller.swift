@@ -11,12 +11,17 @@ import UIKit
 final class AppViewController: BaseController, MainFeatureType {
     var controllerType: DebugSwiftFeature { .app }
 
-    private let tableView: UITableView = {
-        let tableView = UITableView()
-        tableView.translatesAutoresizingMaskIntoConstraints = false
-        tableView.backgroundColor = UIColor.black
-        tableView.separatorColor = .darkGray
+    private struct CardContent {
+        let title: String
+        let subtitle: String
+        let symbolName: String
+        let symbolColor: UIColor
+        let accessibilityIdentifier: String
+    }
 
+    private let tableView: UITableView = {
+        let tableView = UITableView(frame: .zero, style: .plain)
+        tableView.translatesAutoresizingMaskIntoConstraints = false
         return tableView
     }()
 
@@ -30,21 +35,18 @@ final class AppViewController: BaseController, MainFeatureType {
     override func viewDidLoad() {
         super.viewDidLoad()
         setupTable()
-        setupNavigationBar()
     }
 
     func setupTable() {
+        DebugSwiftTheme.apply(to: tableView)
+        tableView.separatorStyle = .none
+        tableView.estimatedRowHeight = 88
         tableView.delegate = self
         tableView.dataSource = self
 
         tableView.register(
-            UITableViewCell.self,
-            forCellReuseIdentifier: .cell
-        )
-
-        tableView.register(
-            MenuSwitchTableViewCell.self,
-            forCellReuseIdentifier: MenuSwitchTableViewCell.identifier
+            DebugSwiftFeatureCardCell.self,
+            forCellReuseIdentifier: DebugSwiftFeatureCardCell.identifier
         )
 
         view.addSubview(tableView)
@@ -66,40 +68,13 @@ final class AppViewController: BaseController, MainFeatureType {
         )
     }
     
-    func setupNavigationBar() {
-        // Add refresh button to navigation bar
-        let refreshButton = UIBarButtonItem(
-            barButtonSystemItem: .refresh,
-            target: self,
-            action: #selector(refreshDeviceInfo)
-        )
-        navigationItem.rightBarButtonItem = refreshButton
-    }
-    
-    @objc private func refreshDeviceInfo() {
-        Task { @MainActor in
-            await APNSTokenManager.shared.refreshRegistrationStatus()
-            tableView.reloadData()
-            showToast(message: "Device info refreshed")
-        }
-    }
-    
-    private func showToast(message: String) {
-        let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
-        present(alert, animated: true)
-        
-        // Auto-dismiss after 1.5 seconds
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-            alert.dismiss(animated: true)
-        }
-    }
 }
 
 extension AppViewController: UITableViewDataSource, UITableViewDelegate {
     func tableView(_: UITableView, numberOfRowsInSection section: Int) -> Int {
         switch Sections(rawValue: section) {
-        case .infos:
-            return viewModel.infos.count
+        case .overview:
+            return 1
         case .customData:
             return viewModel.customInfos.count
         case .actions:
@@ -119,38 +94,65 @@ extension AppViewController: UITableViewDataSource, UITableViewDelegate {
         _ tableView: UITableView,
         cellForRowAt indexPath: IndexPath
     ) -> UITableViewCell {
+        guard let content = cardContent(at: indexPath) else { return UITableViewCell() }
         let cell = tableView.dequeueReusableCell(
-            withIdentifier: .cell,
+            withIdentifier: DebugSwiftFeatureCardCell.identifier,
             for: indexPath
+        ) as! DebugSwiftFeatureCardCell
+        cell.configure(
+            title: content.title,
+            subtitle: content.subtitle,
+            symbolName: content.symbolName,
+            symbolColor: content.symbolColor,
+            isOn: nil,
+            accessibilityIdentifier: content.accessibilityIdentifier
         )
+        return cell
+    }
+
+    private func cardContent(at indexPath: IndexPath) -> CardContent? {
         switch Sections(rawValue: indexPath.section) {
-        case .infos:
-            let info = viewModel.infos[indexPath.row]
-            cell.setup(
-                title: info.title,
-                description: info.detail,
-                image: nil
+        case .overview:
+            return CardContent(
+                title: "Device Info",
+                subtitle: "App, device, display and runtime details",
+                symbolName: "iphone",
+                symbolColor: .systemBlue,
+                accessibilityIdentifier: "DebugSwift.app.deviceInfo"
             )
-            return cell
         case .actions:
-            cell.setup(
-                title: ActionInfo.allCasesWithPermission[indexPath.row].title
+            guard ActionInfo.allCasesWithPermission.indices.contains(indexPath.row) else { return nil }
+            let action = ActionInfo.allCasesWithPermission[indexPath.row]
+            return CardContent(
+                title: action.title,
+                subtitle: action.subtitle,
+                symbolName: action.symbolName,
+                symbolColor: action.symbolColor,
+                accessibilityIdentifier: "DebugSwift.app.action.\(action.rawValue)"
             )
         case .customData:
+            guard viewModel.customInfos.indices.contains(indexPath.row) else { return nil }
             let info = viewModel.customInfos[indexPath.row]
-            cell.setup(title: info.title)
-            return cell
-
+            return CardContent(
+                title: info.title,
+                subtitle: "\(info.infos.count) custom values to inspect.",
+                symbolName: "square.stack.3d.up.fill",
+                symbolColor: .systemCyan,
+                accessibilityIdentifier: "DebugSwift.app.customData.\(indexPath.row)"
+            )
         case .customAction:
-            let info = viewModel.customActions[indexPath.row]
-            cell.setup(title: info.title)
-            return cell
-
+            guard viewModel.customActions.indices.contains(indexPath.row) else { return nil }
+            let action = viewModel.customActions[indexPath.row]
+            return CardContent(
+                title: action.title,
+                subtitle: "\(action.actions.count) custom actions.",
+                symbolName: "bolt.fill",
+                symbolColor: .systemOrange,
+                accessibilityIdentifier: "DebugSwift.app.customAction.\(indexPath.row)"
+            )
         case nil:
-            break
+            return nil
         }
-
-        return cell
     }
 
     func tableView(_: UITableView, titleForHeaderInSection section: Int) -> String? {
@@ -158,15 +160,15 @@ extension AppViewController: UITableViewDataSource, UITableViewDelegate {
     }
 
     func tableView(_: UITableView, heightForRowAt _: IndexPath) -> CGFloat {
-        80.0
+        UITableView.automaticDimension
     }
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         
         switch Sections(rawValue: indexPath.section) {
-        case .infos:
-            handleDeviceInfoTap(at: indexPath)
+        case .overview:
+            navigationController?.pushViewController(DeviceInfoViewController(), animated: true)
             
         case .customData:
             let data = viewModel.customInfos[indexPath.row]
@@ -183,22 +185,7 @@ extension AppViewController: UITableViewDataSource, UITableViewDelegate {
         case .actions:
             switch ActionInfo.allCasesWithPermission[indexPath.row] {
             case .console:
-                let viewModel = AppConsoleViewModel()
-                let controller = ResourcesGenericController(viewModel: viewModel)
-                navigationController?.pushViewController(controller, animated: true)
-            case .oslogConsole:
-                if #available(iOS 15.0, *) {
-                    let controller = OSLogConsoleViewController()
-                    navigationController?.pushViewController(controller, animated: true)
-                } else {
-                    let alert = UIAlertController(
-                        title: "OSLog Unavailable",
-                        message: "OSLog Console requires iOS 15.0 or newer.",
-                        preferredStyle: .alert
-                    )
-                    alert.addAction(UIAlertAction(title: "OK", style: .default))
-                    present(alert, animated: true)
-                }
+                navigationController?.pushViewController(ConsoleTabbedViewController(), animated: true)
             case .location:
                 let controller = LocationViewController()
                 navigationController?.pushViewController(controller, animated: true)
@@ -226,79 +213,19 @@ extension AppViewController: UITableViewDataSource, UITableViewDelegate {
         }
     }
     
-    private func handleDeviceInfoTap(at indexPath: IndexPath) {
-        let info = viewModel.infos[indexPath.row]
-        
-        // Check if this is the APNS token row
-        if info.title == "Push Token:" {
-            handleAPNSTokenTap()
-        }
-    }
-    
-    private func handleAPNSTokenTap() {
-        let tokenManager = APNSTokenManager.shared
-        
-        switch tokenManager.registrationState {
-        case .registered:
-            if tokenManager.copyTokenToClipboard() {
-                showToast(message: "APNS token copied to clipboard")
-            } else {
-                showToast(message: "No token available to copy")
-            }
-            
-        case .failed:
-            // Show detailed error information
-            let errorMessage = tokenManager.registrationError ?? "Unknown error"
-            let alert = UIAlertController(
-                title: "Push Notification Registration Failed",
-                message: "Error: \(errorMessage)\n\nTo resolve this, check your app's push notification configuration in Apple Developer Console.",
-                preferredStyle: .alert
-            )
-            alert.addAction(UIAlertAction(title: "OK", style: .default))
-            present(alert, animated: true)
-            
-        case .notRequested, .pending:
-            // Offer to request permissions
-            let alert = UIAlertController(
-                title: "Push Notifications Not Set Up",
-                message: "This app hasn't requested push notification permissions yet. Would you like to refresh and check again?",
-                preferredStyle: .alert
-            )
-            alert.addAction(UIAlertAction(title: "Refresh", style: .default) { [weak self] _ in
-                self?.refreshDeviceInfo()
-            })
-            alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-            present(alert, animated: true)
-            
-        case .denied:
-            // Show instructions to enable in Settings
-            let alert = UIAlertController(
-                title: "Push Notifications Disabled",
-                message: "Push notifications are disabled for this app. To enable them, go to Settings > Notifications > \(Bundle.main.displayName ?? "This App") and turn on notifications.",
-                preferredStyle: .alert
-            )
-            alert.addAction(UIAlertAction(title: "Open Settings", style: .default) { _ in
-                if let settingsUrl = URL(string: UIApplication.openSettingsURLString) {
-                    UIApplication.shared.open(settingsUrl)
-                }
-            })
-            alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-            present(alert, animated: true)
-        }
-    }
 }
 
 extension AppViewController {
     enum Sections: Int, CaseIterable {
+        case overview
         case actions
-        case customAction
         case customData
-        case infos
+        case customAction
 
         var title: String? {
             switch self {
-            case .infos:
-                return "Device Info"
+            case .overview:
+                return "Overview"
             case .actions:
                 return "Actions"
             case .customData:
@@ -314,7 +241,6 @@ extension AppViewController {
     enum ActionInfo: Int, CaseIterable {
         case crash
         case console
-        case oslogConsole
         case location
         case loadedLibraries
         case pushNotifications
@@ -327,9 +253,7 @@ extension AppViewController {
             case .location:
                 return "Simulated location"
             case .console:
-                return "Console - Prints/NSlog"
-            case .oslogConsole:
-                return "Console - OSLog"
+                return "Console"
             case .crash:
                 return "Crashes"
             case .loadedLibraries:
@@ -342,6 +266,45 @@ extension AppViewController {
                 return "Event Timeline"
             case .agentDebugLog:
                 return "Agent Debug Log"
+            }
+        }
+
+        var subtitle: String {
+            switch self {
+            case .crash: return "Inspect captured crashes and stack traces."
+            case .console: return "Browse Prints, NSLog and OSLog output."
+            case .location: return "Choose a simulated device location."
+            case .loadedLibraries: return "Review libraries loaded by the app."
+            case .pushNotifications: return "Send and inspect test notifications."
+            case .deepLink: return "Open or test app links."
+            case .eventTimeline: return "Review recent app events."
+            case .agentDebugLog: return "Inspect DebugSwift agent diagnostics."
+            }
+        }
+
+        var symbolName: String {
+            switch self {
+            case .crash: return "exclamationmark.triangle.fill"
+            case .console: return "text.alignleft"
+            case .location: return "location.fill"
+            case .loadedLibraries: return "shippingbox.fill"
+            case .pushNotifications: return "bell.badge.fill"
+            case .deepLink: return "link"
+            case .eventTimeline: return "clock.arrow.circlepath"
+            case .agentDebugLog: return "doc.text.magnifyingglass"
+            }
+        }
+
+        var symbolColor: UIColor {
+            switch self {
+            case .crash: return .systemRed
+            case .console: return .systemBlue
+            case .location: return .systemGreen
+            case .loadedLibraries: return .systemPurple
+            case .pushNotifications: return .systemOrange
+            case .deepLink: return .systemIndigo
+            case .eventTimeline: return .systemCyan
+            case .agentDebugLog: return .systemPink
             }
         }
 
@@ -359,7 +322,10 @@ extension AppViewController {
             }
 
             if disabledActions.contains(.console) {
-                actions.removeAll(where: { $0 == .console })
+                // Unified OSLog is available independently of Print/NSLog capture on iOS 15+.
+                if #unavailable(iOS 15.0) {
+                    actions.removeAll(where: { $0 == .console })
+                }
             }
 
             if disabledActions.contains(.pushNotifications) {

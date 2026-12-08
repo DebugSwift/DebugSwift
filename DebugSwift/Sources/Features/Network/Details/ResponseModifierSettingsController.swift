@@ -292,7 +292,7 @@ final class ResponseModifierSettingsController: BaseTableController, UIDocumentP
         toggle.tag = row
         toggle.addTarget(self, action: #selector(ruleToggleChanged(_:)), for: .valueChanged)
         cell.accessoryView = toggle
-        cell.selectionStyle = .default
+        cell.selectionStyle = .none
         return cell
     }
 

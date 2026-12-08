@@ -106,7 +106,7 @@ final class InAppViewDebugger: NSObject {
         let appearance = UINavigationBarAppearance()
         appearance.configureWithOpaqueBackground()
         appearance.backgroundColor = .white
-        appearance.shadowColor = .separator
+        appearance.shadowColor = .clear
         
         navigationController.navigationBar.standardAppearance = appearance
         navigationController.navigationBar.scrollEdgeAppearance = appearance
@@ -114,6 +114,7 @@ final class InAppViewDebugger: NSObject {
         if #available(iOS 15.0, *) {
             navigationController.navigationBar.compactScrollEdgeAppearance = appearance
         }
+        navigationController.navigationBar.shadowImage = UIImage()
         navigationController.navigationBar.isTranslucent = false
         
         WindowManager.rootNavigation?.present(

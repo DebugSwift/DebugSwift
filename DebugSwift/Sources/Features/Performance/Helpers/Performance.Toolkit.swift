@@ -11,6 +11,12 @@ import UIKit
 
 @MainActor
 final class PerformanceToolkit {
+    private static var sharedWidget: PerformanceWidgetView?
+
+    private enum PreferenceKey {
+        static let widgetIsShown = "debugswift.performance.widget.isShown"
+    }
+
     let widget: PerformanceWidgetView
     nonisolated(unsafe) var measurementsTimer: Timer?
     nonisolated(unsafe) var fpsCounter = FPSCounter()
@@ -37,9 +43,10 @@ final class PerformanceToolkit {
 
     var isWidgetShown: Bool {
         get {
-            !widget.isHidden
+            UserDefaults.standard.bool(forKey: PreferenceKey.widgetIsShown)
         }
         set {
+            UserDefaults.standard.set(newValue, forKey: PreferenceKey.widgetIsShown)
             widget.toggle(with: newValue)
             if newValue {
                 DiskIOMonitor.shared.start()
@@ -50,13 +57,23 @@ final class PerformanceToolkit {
     }
 
     init(widgetDelegate: PerformanceWidgetViewDelegate) {
-        self.widget = PerformanceWidgetView()
-        widget.alpha = 0.0
-        widget.isHidden = true
+        if let sharedWidget = Self.sharedWidget {
+            self.widget = sharedWidget
+        } else {
+            let widget = PerformanceWidgetView()
+            widget.alpha = 0.0
+            widget.isHidden = true
+            Self.sharedWidget = widget
+            self.widget = widget
+        }
         widget.delegate = widgetDelegate
 
         setupPerformanceMeasurement()
         fpsCounter.startTracking()
+        if isWidgetShown {
+            widget.toggle(with: true)
+            DiskIOMonitor.shared.start()
+        }
     }
 
     deinit {

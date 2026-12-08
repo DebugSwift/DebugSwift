@@ -24,9 +24,12 @@ extension UITableViewCell {
 
         // Configure textLabel
         textLabel?.text = title
-        textLabel?.textColor = UIColor.white
+        textLabel?.textColor = DebugSwiftTheme.Colors.primaryText
         textLabel?.numberOfLines = 0
-        textLabel?.font = .systemFont(ofSize: 16 * scale)
+        textLabel?.font = UIFontMetrics(forTextStyle: .body).scaledFont(
+            for: .systemFont(ofSize: 16 * scale, weight: .regular)
+        )
+        textLabel?.adjustsFontForContentSizeCategory = true
 
         // Set attributed text if subtitle is provided
         if let subtitle, !subtitle.isEmpty {
@@ -40,29 +43,33 @@ extension UITableViewCell {
         // Configure accessoryView
         if let image {
             let disclosureIndicator = UIImageView(image: image)
-            disclosureIndicator.tintColor = UIColor.white
+            disclosureIndicator.tintColor = DebugSwiftTheme.Colors.tertiaryText
+            disclosureIndicator.isAccessibilityElement = false
             accessoryView = disclosureIndicator
         } else if let description {
-            // Configure custom label for description
             let label = UILabel()
             label.text = description
-            label.textColor = .darkGray
-            label.numberOfLines = 0
+            label.textColor = DebugSwiftTheme.Colors.secondaryText
+            label.font = UIFontMetrics(forTextStyle: .footnote).scaledFont(
+                for: .systemFont(ofSize: 13)
+            )
+            label.adjustsFontForContentSizeCategory = true
+            label.numberOfLines = 2
             label.textAlignment = .right
-            label.translatesAutoresizingMaskIntoConstraints = false
-            label.tag = 111
-            addSubview(label)
-
-            // Set constraints for the custom label
-            NSLayoutConstraint.activate([
-                label.topAnchor.constraint(equalTo: topAnchor, constant: 14),
-                label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -14),
-                label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-                label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: UIScreen.main.bounds.width / 2)
-            ])
+            label.lineBreakMode = .byTruncatingTail
+            label.widthAnchor.constraint(
+                lessThanOrEqualToConstant: min(UIScreen.main.bounds.width * 0.38, 160)
+            ).isActive = true
+            label.accessibilityElementsHidden = true
+            accessoryView = label
+        } else {
+            accessoryView = nil
         }
 
-        // Adjust cell size
-        sizeToFit()
+        accessibilityLabel = [title, subtitle, description]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+            .joined(separator: ", ")
+        accessibilityTraits = image == nil && description != nil ? .staticText : .button
     }
 }

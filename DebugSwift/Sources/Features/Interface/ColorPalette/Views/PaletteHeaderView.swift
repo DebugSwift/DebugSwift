@@ -1,44 +1,15 @@
-//
-//  PaletteHeaderView.swift
-//  DebugSwift
-//
-
 import UIKit
 
+@MainActor
 final class PaletteHeaderView: UITableViewHeaderFooterView {
-
     static let identifier = "PaletteHeaderView"
 
-    private let titleLabel: UILabel = {
-        let label = UILabel()
-        label.font = .systemFont(ofSize: 13, weight: .semibold)
-        label.textColor = .lightGray
-        label.translatesAutoresizingMaskIntoConstraints = false
-        return label
-    }()
-
-    private let countLabel: UILabel = {
-        let label = UILabel()
-        label.font = .systemFont(ofSize: 12)
-        label.textColor = .gray
-        label.textAlignment = .right
-        label.translatesAutoresizingMaskIntoConstraints = false
-        return label
-    }()
+    private let titleLabel = UILabel()
+    private let detailLabel = UILabel()
 
     override init(reuseIdentifier: String?) {
         super.init(reuseIdentifier: reuseIdentifier)
-        contentView.backgroundColor = .black
-        contentView.addSubview(titleLabel)
-        contentView.addSubview(countLabel)
-        NSLayoutConstraint.activate([
-            titleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
-            titleLabel.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 8),
-            titleLabel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -8),
-
-            countLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
-            countLabel.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor)
-        ])
+        setupViews()
     }
 
     @available(*, unavailable)
@@ -46,8 +17,54 @@ final class PaletteHeaderView: UITableViewHeaderFooterView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func configure(title: String, count: Int) {
-        titleLabel.text = title.uppercased()
-        countLabel.text = "\(count) color\(count == 1 ? "" : "s")"
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        titleLabel.text = nil
+        detailLabel.text = nil
+    }
+
+    func configure(title: String, detail: String) {
+        titleLabel.text = title
+        detailLabel.text = detail
+        accessibilityLabel = title
+        accessibilityValue = detail
+    }
+
+    private func setupViews() {
+        backgroundColor = .clear
+        contentView.backgroundColor = .clear
+        backgroundView = UIView()
+        backgroundView?.backgroundColor = .clear
+
+        titleLabel.font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(
+            for: .systemFont(ofSize: 14, weight: .semibold)
+        )
+        titleLabel.textColor = DebugSwiftTheme.Colors.primaryText
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.numberOfLines = 0
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        detailLabel.font = UIFontMetrics(forTextStyle: .caption1).scaledFont(
+            for: .systemFont(ofSize: 11, weight: .medium)
+        )
+        detailLabel.textColor = DebugSwiftTheme.Colors.secondaryText
+        detailLabel.adjustsFontForContentSizeCategory = true
+        detailLabel.textAlignment = .right
+        detailLabel.numberOfLines = 1
+        detailLabel.setContentHuggingPriority(.required, for: .horizontal)
+        detailLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        contentView.addSubview(titleLabel)
+        contentView.addSubview(detailLabel)
+        NSLayoutConstraint.activate([
+            titleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: DebugSwiftTheme.Spacing.large),
+            titleLabel.topAnchor.constraint(equalTo: contentView.topAnchor, constant: DebugSwiftTheme.Spacing.medium),
+            titleLabel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -DebugSwiftTheme.Spacing.small),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: detailLabel.leadingAnchor, constant: -DebugSwiftTheme.Spacing.small),
+
+            detailLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -DebugSwiftTheme.Spacing.large),
+            detailLabel.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor)
+        ])
     }
 }

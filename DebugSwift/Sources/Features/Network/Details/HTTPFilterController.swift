@@ -23,7 +23,6 @@ final class HTTPFilterController: BaseTableController {
         case errorSuccess
         case hosts
         case timeRange
-        case actions
         
         var title: String {
             switch self {
@@ -35,7 +34,6 @@ final class HTTPFilterController: BaseTableController {
             case .errorSuccess: return "SUCCESS/ERROR"
             case .hosts: return "HOSTS"
             case .timeRange: return "TIME RANGE"
-            case .actions: return "ACTIONS"
             }
         }
     }
@@ -61,40 +59,96 @@ final class HTTPFilterController: BaseTableController {
         super.viewDidLoad()
         setupUI()
     }
+
+    override func tableView(_ tableView: UITableView, willDisplayHeaderView view: UIView, forSection section: Int) {
+        guard let header = view as? UITableViewHeaderFooterView else { return }
+        header.textLabel?.textColor = DebugSwiftTheme.Colors.secondaryText
+        header.textLabel?.font = UIFontMetrics(forTextStyle: .footnote).scaledFont(
+            for: .systemFont(ofSize: 13, weight: .semibold)
+        )
+        header.textLabel?.adjustsFontForContentSizeCategory = true
+    }
     
     // MARK: - Setup
     
     private func setupUI() {
         title = "Filter Requests"
-        view.backgroundColor = .black
-        
-        tableView.backgroundColor = .black
-        tableView.separatorColor = .darkGray
+        tableView.estimatedRowHeight = 56
+        tableView.rowHeight = UITableView.automaticDimension
+        tableView.sectionHeaderHeight = UITableView.automaticDimension
+        tableView.estimatedSectionHeaderHeight = 36
+        tableView.sectionFooterHeight = 0
         
         setupNavigationBar()
         registerCells()
     }
     
     private func setupNavigationBar() {
-        navigationItem.leftBarButtonItem = UIBarButtonItem(
-            barButtonSystemItem: .cancel,
-            target: self,
+        navigationItem.largeTitleDisplayMode = .never
+        navigationItem.leftBarButtonItem = makeNavigationButton(
+            image: "xmark",
+            label: "Cancel filtering",
+            hint: "Discard filter changes",
+            identifier: "DebugSwift.filter.cancel",
             action: #selector(cancelTapped)
         )
-        
+
+        let applyButton = UIBarButtonItem(
+            image: UIImage(systemName: "checkmark"),
+            style: .done,
+            target: self,
+            action: #selector(applyTapped)
+        )
+        applyButton.tintColor = DebugSwiftTheme.Colors.accent
+        applyButton.accessibilityLabel = "Apply request filters"
+        applyButton.accessibilityHint = "Show requests that match the selected filters"
+        applyButton.accessibilityIdentifier = "DebugSwift.filter.apply"
+
+        let clearButton = UIBarButtonItem(
+            title: "Clear",
+            style: .plain,
+            target: self,
+            action: #selector(clearAllTapped)
+        )
+        clearButton.tintColor = DebugSwiftTheme.Colors.danger
+        clearButton.accessibilityLabel = "Clear all request filters"
+        clearButton.accessibilityHint = "Remove every selected filter"
+        clearButton.accessibilityIdentifier = "DebugSwift.filter.clear"
+
         navigationItem.rightBarButtonItems = [
-            UIBarButtonItem(
-                barButtonSystemItem: .done,
-                target: self,
-                action: #selector(applyTapped)
-            ),
-            UIBarButtonItem(
-                title: "Clear",
-                style: .plain,
-                target: self,
-                action: #selector(clearAllTapped)
-            )
+            applyButton,
+            clearButton
         ]
+    }
+
+    private func makeNavigationButton(
+        title: String? = nil,
+        image: String? = nil,
+        label: String,
+        hint: String,
+        identifier: String,
+        action: Selector
+    ) -> UIBarButtonItem {
+        let button = UIButton(type: .system)
+        button.frame = CGRect(x: 0, y: 0, width: title == nil ? 44 : 64, height: 44)
+        button.setTitle(title, for: .normal)
+        button.setImage(image.flatMap(UIImage.init(systemName:)), for: .normal)
+        button.titleLabel?.font = UIFontMetrics(forTextStyle: .body).scaledFont(
+            for: .systemFont(ofSize: 17, weight: .medium)
+        )
+        button.titleLabel?.adjustsFontForContentSizeCategory = true
+        button.tintColor = DebugSwiftTheme.Colors.accent
+        button.isAccessibilityElement = true
+        button.accessibilityLabel = label
+        button.accessibilityHint = hint
+        button.accessibilityIdentifier = identifier
+        button.addTarget(self, action: action, for: .touchUpInside)
+
+        let item = UIBarButtonItem(customView: button)
+        item.accessibilityLabel = label
+        item.accessibilityHint = hint
+        item.accessibilityIdentifier = identifier
+        return item
     }
     
     private func registerCells() {
@@ -144,9 +198,7 @@ final class HTTPFilterController: BaseTableController {
         case .hosts:
             return 1 // Text field for host filtering
         case .timeRange:
-            return 3 // Last hour, Last day, Custom
-        case .actions:
-            return 1 // Clear all button
+            return 2 // Last hour or last day
         }
     }
     
@@ -176,8 +228,6 @@ final class HTTPFilterController: BaseTableController {
             return hostCell(for: indexPath)
         case .timeRange:
             return timeRangeCell(for: indexPath)
-        case .actions:
-            return actionCell(for: indexPath)
         }
     }
     
@@ -188,10 +238,15 @@ final class HTTPFilterController: BaseTableController {
         let method = httpMethods[indexPath.row]
         
         cell.textLabel?.text = method
-        cell.textLabel?.textColor = .white
-        cell.backgroundColor = .black
-        cell.accessoryType = filter.methods.contains(method) ? .checkmark : .none
-        cell.selectionStyle = .default
+        cell.textLabel?.textColor = DebugSwiftTheme.Colors.primaryText
+        cell.textLabel?.font = DebugSwiftTheme.Typography.body
+        cell.textLabel?.adjustsFontForContentSizeCategory = true
+        cell.backgroundColor = DebugSwiftTheme.Colors.canvas
+        let isSelected = filter.methods.contains(method)
+        cell.accessoryType = isSelected ? .checkmark : .none
+        cell.selectionStyle = .none
+        cell.accessibilityValue = isSelected ? "Selected" : "Not selected"
+        cell.accessibilityTraits = [.button, isSelected ? .selected : []]
         
         return cell
     }
@@ -201,10 +256,15 @@ final class HTTPFilterController: BaseTableController {
         let range = StatusCodeRange.allRanges[indexPath.row]
         
         cell.textLabel?.text = range.name
-        cell.textLabel?.textColor = .white
-        cell.backgroundColor = .black
-        cell.accessoryType = filter.statusCodeRanges.contains(where: { $0.min == range.min && $0.max == range.max }) ? .checkmark : .none
-        cell.selectionStyle = .default
+        cell.textLabel?.textColor = DebugSwiftTheme.Colors.primaryText
+        cell.textLabel?.font = DebugSwiftTheme.Typography.body
+        cell.textLabel?.adjustsFontForContentSizeCategory = true
+        cell.backgroundColor = DebugSwiftTheme.Colors.canvas
+        let isSelected = filter.statusCodeRanges.contains(where: { $0.min == range.min && $0.max == range.max })
+        cell.accessoryType = isSelected ? .checkmark : .none
+        cell.selectionStyle = .none
+        cell.accessibilityValue = isSelected ? "Selected" : "Not selected"
+        cell.accessibilityTraits = [.button, isSelected ? .selected : []]
         
         return cell
     }
@@ -214,10 +274,15 @@ final class HTTPFilterController: BaseTableController {
         let contentType = contentTypeOptions[indexPath.row]
         
         cell.textLabel?.text = contentType.uppercased()
-        cell.textLabel?.textColor = .white
-        cell.backgroundColor = .black
-        cell.accessoryType = filter.contentTypes.contains(contentType) ? .checkmark : .none
-        cell.selectionStyle = .default
+        cell.textLabel?.textColor = DebugSwiftTheme.Colors.primaryText
+        cell.textLabel?.font = DebugSwiftTheme.Typography.body
+        cell.textLabel?.adjustsFontForContentSizeCategory = true
+        cell.backgroundColor = DebugSwiftTheme.Colors.canvas
+        let isSelected = filter.contentTypes.contains(contentType)
+        cell.accessoryType = isSelected ? .checkmark : .none
+        cell.selectionStyle = .none
+        cell.accessibilityValue = isSelected ? "Selected" : "Not selected"
+        cell.accessibilityTraits = [.button, isSelected ? .selected : []]
         
         return cell
     }
@@ -321,9 +386,11 @@ final class HTTPFilterController: BaseTableController {
     
     private func timeRangeCell(for indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "BasicCell", for: indexPath)
-        cell.backgroundColor = .black
-        cell.textLabel?.textColor = .white
-        cell.selectionStyle = .default
+        cell.backgroundColor = DebugSwiftTheme.Colors.canvas
+        cell.textLabel?.textColor = DebugSwiftTheme.Colors.primaryText
+        cell.textLabel?.font = DebugSwiftTheme.Typography.body
+        cell.textLabel?.adjustsFontForContentSizeCategory = true
+        cell.selectionStyle = .none
         
         let isSelected: Bool
         switch indexPath.row {
@@ -333,27 +400,14 @@ final class HTTPFilterController: BaseTableController {
         case 1:
             cell.textLabel?.text = "Last Day"
             isSelected = filter.timeRange?.displayName == "Last Day"
-        case 2:
-            cell.textLabel?.text = "Custom Range"
-            isSelected = filter.timeRange != nil && filter.timeRange?.displayName.contains("Last") == false
         default:
             cell.textLabel?.text = ""
             isSelected = false
         }
         
         cell.accessoryType = isSelected ? .checkmark : .none
-        
-        return cell
-    }
-    
-    private func actionCell(for indexPath: IndexPath) -> UITableViewCell {
-        let cell = tableView.dequeueReusableCell(withIdentifier: "BasicCell", for: indexPath)
-        
-        cell.textLabel?.text = "Clear All Filters"
-        cell.textLabel?.textColor = .systemRed
-        cell.textLabel?.textAlignment = .center
-        cell.backgroundColor = .black
-        cell.selectionStyle = .default
+        cell.accessibilityValue = isSelected ? "Selected" : "Not selected"
+        cell.accessibilityTraits = [.button, isSelected ? .selected : []]
         
         return cell
     }
@@ -399,16 +453,10 @@ final class HTTPFilterController: BaseTableController {
                 filter.timeRange = .lastHour
             case 1:
                 filter.timeRange = .lastDay
-            case 2:
-                // Show date picker for custom range
-                showCustomDateRangePicker()
             default:
                 break
             }
             tableView.reloadSections(IndexSet(integer: indexPath.section), with: .none)
-            
-        case .actions:
-            clearAllTapped()
             
         default:
             break
@@ -417,11 +465,6 @@ final class HTTPFilterController: BaseTableController {
     
     // MARK: - Helper Methods
     
-    private func showCustomDateRangePicker() {
-        // For now, just set to last day as placeholder
-        // In a real implementation, you'd show a date picker
-        filter.timeRange = .lastDay
-    }
 }
 
 // MARK: - Supporting Cell Classes
@@ -441,13 +484,16 @@ final class SwitchTableViewCell: UITableViewCell {
     }
     
     private func setupCell() {
-        backgroundColor = .black
+        backgroundColor = DebugSwiftTheme.Colors.canvas
+        contentView.backgroundColor = DebugSwiftTheme.Colors.canvas
         selectionStyle = .none
         
-        titleLabel.textColor = .white
-        titleLabel.font = UIFont.systemFont(ofSize: 16)
+        DebugSwiftTheme.apply(to: titleLabel, textStyle: .body)
+        titleLabel.numberOfLines = 0
+        titleLabel.isAccessibilityElement = false
         
         switchControl.addTarget(self, action: #selector(switchValueChanged), for: .valueChanged)
+        switchControl.accessibilityIdentifier = "DebugSwift.filterSwitch"
         
         [titleLabel, switchControl].forEach {
             contentView.addSubview($0)
@@ -455,23 +501,26 @@ final class SwitchTableViewCell: UITableViewCell {
         }
         
         NSLayoutConstraint.activate([
-            titleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
+            titleLabel.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor),
             titleLabel.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
             
-            switchControl.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
+            switchControl.trailingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.trailingAnchor),
             switchControl.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
-            
-            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: switchControl.leadingAnchor, constant: -8)
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: switchControl.leadingAnchor, constant: -12),
+            contentView.heightAnchor.constraint(greaterThanOrEqualToConstant: 56)
         ])
     }
     
     func configure(title: String, isOn: Bool, onValueChanged: @escaping (Bool) -> Void) {
         titleLabel.text = title
         switchControl.isOn = isOn
+        switchControl.accessibilityLabel = title
+        switchControl.accessibilityValue = isOn ? "On" : "Off"
         self.onValueChanged = onValueChanged
     }
     
     @objc private func switchValueChanged() {
+        switchControl.accessibilityValue = switchControl.isOn ? "On" : "Off"
         onValueChanged?(switchControl.isOn)
     }
 }
@@ -491,15 +540,19 @@ final class TextFieldTableViewCell: UITableViewCell {
     }
     
     private func setupCell() {
-        backgroundColor = .black
+        backgroundColor = DebugSwiftTheme.Colors.canvas
+        contentView.backgroundColor = DebugSwiftTheme.Colors.canvas
         selectionStyle = .none
         
-        titleLabel.textColor = .white
-        titleLabel.font = UIFont.systemFont(ofSize: 16)
+        DebugSwiftTheme.apply(to: titleLabel, textStyle: .body)
+        titleLabel.isAccessibilityElement = false
         
-        textField.textColor = .white
-        textField.backgroundColor = UIColor.systemGray6.withAlphaComponent(0.3)
-        textField.layer.cornerRadius = 6
+        textField.textColor = DebugSwiftTheme.Colors.primaryText
+        textField.backgroundColor = DebugSwiftTheme.Colors.elevatedSurface
+        textField.font = DebugSwiftTheme.Typography.body
+        textField.adjustsFontForContentSizeCategory = true
+        textField.layer.cornerRadius = DebugSwiftTheme.Radius.small
+        textField.accessibilityIdentifier = "DebugSwift.filterValue"
         textField.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 10, height: 0))
         textField.leftViewMode = .always
         textField.addTarget(self, action: #selector(textFieldChanged), for: .editingChanged)
@@ -510,21 +563,23 @@ final class TextFieldTableViewCell: UITableViewCell {
         }
         
         NSLayoutConstraint.activate([
-            titleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
+            titleLabel.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor),
             titleLabel.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 8),
-            titleLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
+            titleLabel.trailingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.trailingAnchor),
             
-            textField.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
+            textField.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor),
             textField.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 4),
-            textField.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
+            textField.trailingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.trailingAnchor),
             textField.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -8),
-            textField.heightAnchor.constraint(equalToConstant: 32)
+            textField.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
         ])
     }
     
     func configure(title: String, placeholder: String, keyboardType: UIKeyboardType, currentValue: String?, onTextChanged: @escaping (String) -> Void) {
         titleLabel.text = title
         textField.placeholder = placeholder
+        textField.accessibilityLabel = title
+        textField.accessibilityHint = "Enter a value to filter requests"
         textField.keyboardType = keyboardType
         textField.text = currentValue
         self.onTextChanged = onTextChanged
@@ -533,4 +588,4 @@ final class TextFieldTableViewCell: UITableViewCell {
     @objc private func textFieldChanged() {
         onTextChanged?(textField.text ?? "")
     }
-} 
+}

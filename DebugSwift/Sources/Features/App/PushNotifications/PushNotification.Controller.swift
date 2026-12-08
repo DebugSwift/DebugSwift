@@ -2,97 +2,106 @@
 //  PushNotification.Controller.swift
 //  DebugSwift
 //
-//  Created by DebugSwift on 2024.
-//
 
 import UIKit
 
-class PushNotificationController: BaseController {
-    
-    private let tableView: UITableView = {
-        let tableView = UITableView()
-        tableView.translatesAutoresizingMaskIntoConstraints = false
-        tableView.backgroundColor = UIColor.black
-        tableView.separatorColor = .darkGray
-        return tableView
-    }()
-    
+@MainActor
+final class PushNotificationController: BaseController {
     private enum Section: Int, CaseIterable {
-        case status = 0
-        case quickActions = 1
-        case templates = 2
-        case history = 3
-        case configuration = 4
-        
-        var title: String {
+        case overview
+        case simulation
+        case quickActions
+        case templates
+        case history
+        case settings
+
+        var title: String? {
             switch self {
-            case .status: return "Status"
+            case .overview: return nil
+            case .simulation: return "Simulation"
             case .quickActions: return "Quick Actions"
             case .templates: return "Templates"
-            case .history: return "Notification History"
-            case .configuration: return "Configuration"
+            case .history: return "Recent Activity"
+            case .settings: return "Settings"
             }
         }
-        
-        var headerHeight: CGFloat {
-            return 44.0
-        }
     }
-    
+
+    private struct CardContent {
+        let title: String
+        let subtitle: String
+        let symbolName: String
+        let symbolColor: UIColor
+        let accessibilityIdentifier: String
+        let isOn: Bool?
+        let isInteractive: Bool
+        let accessibilityHint: String?
+    }
+
+    private let tableView: UITableView = {
+        let tableView = UITableView(frame: .zero, style: .plain)
+        tableView.translatesAutoresizingMaskIntoConstraints = false
+        return tableView
+    }()
+
     private let simulator = PushNotificationSimulator.shared
     private var notificationPermissionStatus: UNAuthorizationStatus = .notDetermined
-    
+
+    private var visibleTemplateCount: Int {
+        min(simulator.templates.count, 3)
+    }
+
+    private var visibleHistoryCount: Int {
+        min(simulator.notificationHistory.count, 3)
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
-        
         setupUI()
         setupTableView()
-        setupObservers()
         setupConstraints()
-    }
-    
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
         updateNotificationPermissionStatus()
     }
-    
-    private func updateNotificationPermissionStatus() {
-        UNUserNotificationCenter.current().getNotificationSettings { @Sendable [weak self] settings in
-            let status = settings.authorizationStatus
-            DispatchQueue.main.async {
-                self?.notificationPermissionStatus = status
-                self?.tableView.reloadData()
-            }
-        }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        tableView.reloadData()
+        updateNotificationPermissionStatus()
     }
-    
+
     private func setupUI() {
-        title = "📱 Push Notifications"
-        
-        // Add a quick test button to navigation
-        let testButton = UIBarButtonItem(
+        title = "Push Notifications"
+        navigationItem.rightBarButtonItem = UIBarButtonItem(
             title: "Test",
             style: .plain,
             target: self,
             action: #selector(showQuickTestAlert)
         )
-        navigationItem.rightBarButtonItem = testButton
     }
-    
+
     private func setupTableView() {
-        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "Cell")
-        tableView.register(MenuSwitchTableViewCell.self, forCellReuseIdentifier: "SwitchCell")
-        tableView.delegate = self
+        DebugSwiftTheme.apply(to: tableView)
+        tableView.separatorStyle = .none
+        tableView.estimatedRowHeight = 96
+        tableView.estimatedSectionHeaderHeight = 38
         tableView.dataSource = self
+        tableView.delegate = self
+
+        tableView.register(
+            PushNotificationSummaryCell.self,
+            forCellReuseIdentifier: PushNotificationSummaryCell.identifier
+        )
+        tableView.register(
+            DebugSwiftFeatureCardCell.self,
+            forCellReuseIdentifier: DebugSwiftFeatureCardCell.identifier
+        )
+
+        tableView.tableFooterView = UIView(frame: .zero)
     }
-    
-    private func setupObservers() {
-        // Observer for notification changes would go here if needed
-    }
-    
+
     private func setupConstraints() {
         view.addSubview(tableView)
-        
+
         NSLayoutConstraint.activate([
             tableView.topAnchor.constraint(equalTo: view.topAnchor),
             tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -100,14 +109,30 @@ class PushNotificationController: BaseController {
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
     }
-    
+
+    private func updateNotificationPermissionStatus() {
+        UNUserNotificationCenter.current().getNotificationSettings { [weak self] settings in
+            let status = settings.authorizationStatus
+            DispatchQueue.main.async {
+                self?.notificationPermissionStatus = status
+                self?.tableView.reloadData()
+            }
+        }
+    }
+
     @objc private func showQuickTestAlert() {
-        let alert = UIAlertController(title: "Quick Test", message: "Choose a quick test scenario", preferredStyle: .actionSheet)
-        
+        let alert = UIAlertController(
+            title: "Quick Test",
+            message: "Choose a notification to schedule.",
+            preferredStyle: .actionSheet
+        )
+
         alert.addAction(UIAlertAction(title: "Simple Message", style: .default) { _ in
-            DebugSwift.PushNotification.simulate(title: "Test Message", body: "This is a test notification")
+            DebugSwift.PushNotification.simulate(
+                title: "Test Message",
+                body: "This is a test notification"
+            )
         })
-        
         alert.addAction(UIAlertAction(title: "Message with Badge", style: .default) { _ in
             DebugSwift.PushNotification.simulate(
                 title: "New Message",
@@ -116,420 +141,622 @@ class PushNotificationController: BaseController {
                 sound: "default"
             )
         })
-        
         alert.addAction(UIAlertAction(title: "Delayed Notification (5s)", style: .default) { _ in
             DebugSwift.PushNotification.simulate(
                 title: "Delayed Message",
-                body: "This notification appeared after 5 seconds",
-                delay: 5.0
+                body: "This notification appeared after five seconds",
+                delay: 5
             )
         })
-        
-        alert.addAction(UIAlertAction(title: "Test Scenario - Messages", style: .default) { _ in
-            DebugSwift.PushNotification.runTestScenario(.messageFlow)
-        })
-        
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        
+
         if let popover = alert.popoverPresentationController {
             popover.barButtonItem = navigationItem.rightBarButtonItem
         }
-        
+
         present(alert, animated: true)
     }
-}
 
-// MARK: - UITableViewDataSource
+    private func rowCount(for section: Section) -> Int {
+        switch section {
+        case .overview:
+            return 1
+        case .simulation:
+            return 2
+        case .quickActions:
+            return 4
+        case .templates:
+            return simulator.templates.isEmpty ? 1 : visibleTemplateCount + 1
+        case .history:
+            return simulator.notificationHistory.isEmpty ? 1 : visibleHistoryCount + 1
+        case .settings:
+            return 3
+        }
+    }
+
+    private func cardContent(at indexPath: IndexPath) -> CardContent? {
+        guard let section = Section(rawValue: indexPath.section) else { return nil }
+
+        switch section {
+        case .overview:
+            return nil
+
+        case .simulation:
+            if indexPath.row == 0 {
+                return CardContent(
+                    title: "Local Simulation",
+                    subtitle: simulator.isEnabled
+                        ? "Create and schedule test notifications in this app."
+                        : "Turn on to create and schedule local test notifications.",
+                    symbolName: "bell.badge.fill",
+                    symbolColor: .systemBlue,
+                    accessibilityIdentifier: "DebugSwift.pushNotifications.simulation",
+                    isOn: simulator.isEnabled,
+                    isInteractive: true,
+                    accessibilityHint: nil
+                )
+            }
+            return permissionCardContent
+
+        case .quickActions:
+            switch indexPath.row {
+            case 0:
+                return CardContent(
+                    title: "Create Notification",
+                    subtitle: "Compose a payload and choose when it arrives.",
+                    symbolName: "plus.bubble.fill",
+                    symbolColor: .systemBlue,
+                    accessibilityIdentifier: "DebugSwift.pushNotifications.create",
+                    isOn: nil,
+                    isInteractive: true,
+                    accessibilityHint: "Opens the notification composer."
+                )
+            case 1:
+                return CardContent(
+                    title: "Manage Templates",
+                    subtitle: "\(simulator.templates.count) reusable notification payloads.",
+                    symbolName: "square.stack.3d.up.fill",
+                    symbolColor: .systemCyan,
+                    accessibilityIdentifier: "DebugSwift.pushNotifications.templates",
+                    isOn: nil,
+                    isInteractive: true,
+                    accessibilityHint: "Opens saved notification templates."
+                )
+            case 2:
+                return CardContent(
+                    title: "Test Scenarios",
+                    subtitle: "Run message, news, campaign, or system alert flows.",
+                    symbolName: "play.rectangle.fill",
+                    symbolColor: .systemPurple,
+                    accessibilityIdentifier: "DebugSwift.pushNotifications.scenarios",
+                    isOn: nil,
+                    isInteractive: true,
+                    accessibilityHint: "Choose a predefined notification test."
+                )
+            case 3:
+                let historyIsEmpty = simulator.notificationHistory.isEmpty
+                return CardContent(
+                    title: "Clear History",
+                    subtitle: historyIsEmpty
+                        ? "History is already empty."
+                        : "Remove all \(simulator.notificationHistory.count) recorded notifications.",
+                    symbolName: "trash.fill",
+                    symbolColor: .systemRed,
+                    accessibilityIdentifier: "DebugSwift.pushNotifications.clearHistory",
+                    isOn: nil,
+                    isInteractive: !historyIsEmpty,
+                    accessibilityHint: "Permanently removes all notification history."
+                )
+            default:
+                return nil
+            }
+
+        case .templates:
+            guard !simulator.templates.isEmpty else {
+                return CardContent(
+                    title: "No Templates Yet",
+                    subtitle: "Create reusable payloads for your notification tests.",
+                    symbolName: "plus.square.on.square",
+                    symbolColor: .systemCyan,
+                    accessibilityIdentifier: "DebugSwift.pushNotifications.emptyTemplates",
+                    isOn: nil,
+                    isInteractive: true,
+                    accessibilityHint: "Opens template management."
+                )
+            }
+
+            guard indexPath.row < visibleTemplateCount else {
+                return CardContent(
+                    title: "View All Templates",
+                    subtitle: "Browse and manage all \(simulator.templates.count) saved templates.",
+                    symbolName: "arrow.right.circle.fill",
+                    symbolColor: .systemCyan,
+                    accessibilityIdentifier: "DebugSwift.pushNotifications.viewTemplates",
+                    isOn: nil,
+                    isInteractive: true,
+                    accessibilityHint: "Opens all notification templates."
+                )
+            }
+
+            let template = simulator.templates[indexPath.row]
+            return CardContent(
+                title: template.name,
+                subtitle: "\(template.title) · \(template.body)",
+                symbolName: template.isDefault ? "bell.badge.fill" : "bell.badge",
+                symbolColor: template.isDefault ? .systemBlue : .systemPurple,
+                accessibilityIdentifier: "DebugSwift.pushNotifications.template.\(template.id)",
+                isOn: nil,
+                isInteractive: true,
+                accessibilityHint: "Choose whether to send this template now or after a delay."
+            )
+
+        case .history:
+            guard !simulator.notificationHistory.isEmpty else {
+                return CardContent(
+                    title: "No Notifications Yet",
+                    subtitle: "Sent and scheduled test notifications will appear here.",
+                    symbolName: "tray",
+                    symbolColor: .systemGray,
+                    accessibilityIdentifier: "DebugSwift.pushNotifications.emptyHistory",
+                    isOn: nil,
+                    isInteractive: true,
+                    accessibilityHint: "Opens notification history."
+                )
+            }
+
+            guard indexPath.row < visibleHistoryCount else {
+                return CardContent(
+                    title: "View Full History",
+                    subtitle: "Inspect status, timing, and interactions for all notifications.",
+                    symbolName: "list.bullet.rectangle",
+                    symbolColor: .systemBlue,
+                    accessibilityIdentifier: "DebugSwift.pushNotifications.viewHistory",
+                    isOn: nil,
+                    isInteractive: true,
+                    accessibilityHint: "Opens the full notification history."
+                )
+            }
+
+            let notification = simulator.notificationHistory[indexPath.row]
+            return CardContent(
+                title: notification.title,
+                subtitle: "\(notification.status.rawValue) · \(notification.body)",
+                symbolName: symbolName(for: notification.status),
+                symbolColor: color(for: notification.status),
+                accessibilityIdentifier: "DebugSwift.pushNotifications.history.\(notification.id)",
+                isOn: nil,
+                isInteractive: true,
+                accessibilityHint: "Opens notification details and interaction actions."
+            )
+
+        case .settings:
+            switch indexPath.row {
+            case 0:
+                return CardContent(
+                    title: "Notification Settings",
+                    subtitle: "Configure foreground display, sound, badges, and behavior.",
+                    symbolName: "slider.horizontal.3",
+                    symbolColor: .systemOrange,
+                    accessibilityIdentifier: "DebugSwift.pushNotifications.settings",
+                    isOn: nil,
+                    isInteractive: true,
+                    accessibilityHint: "Opens notification simulation settings."
+                )
+            case 1:
+                return CardContent(
+                    title: "Request Permission",
+                    subtitle: permissionSettingsSubtitle,
+                    symbolName: "bell.badge",
+                    symbolColor: .systemGreen,
+                    accessibilityIdentifier: "DebugSwift.pushNotifications.requestPermission",
+                    isOn: nil,
+                    isInteractive: true,
+                    accessibilityHint: "Requests notification access or opens system settings."
+                )
+            case 2:
+                return CardContent(
+                    title: "About Simulation",
+                    subtitle: "Learn how local push testing works.",
+                    symbolName: "info.circle",
+                    symbolColor: .systemGray,
+                    accessibilityIdentifier: "DebugSwift.pushNotifications.about",
+                    isOn: nil,
+                    isInteractive: true,
+                    accessibilityHint: "Shows information about local notification simulation."
+                )
+            default:
+                return nil
+            }
+        }
+    }
+
+    private var permissionCardContent: CardContent {
+        let content: (title: String, subtitle: String, symbolName: String, color: UIColor)
+
+        switch notificationPermissionStatus {
+        case .authorized:
+            content = (
+                "Notifications Allowed",
+                "Alerts, sounds, and badges are available.",
+                "checkmark.seal.fill",
+                .systemGreen
+            )
+        case .denied:
+            content = (
+                "Notifications Blocked",
+                "Open Settings to allow test alerts.",
+                "bell.slash.fill",
+                .systemRed
+            )
+        case .notDetermined:
+            content = (
+                "Permission Not Requested",
+                "Request access before testing displayed alerts.",
+                "bell.badge",
+                .systemOrange
+            )
+        case .provisional:
+            content = (
+                "Provisional Access",
+                "Notifications are delivered quietly.",
+                "bell.badge",
+                .systemYellow
+            )
+        case .ephemeral:
+            content = (
+                "Temporary Access",
+                "Notifications are allowed for this app session.",
+                "bell.badge.fill",
+                .systemBlue
+            )
+        @unknown default:
+            content = (
+                "Permission Status Unavailable",
+                "Check this app’s notification access in Settings.",
+                "questionmark.circle",
+                .systemGray
+            )
+        }
+
+        return CardContent(
+            title: content.title,
+            subtitle: content.subtitle,
+            symbolName: content.symbolName,
+            symbolColor: content.color,
+            accessibilityIdentifier: "DebugSwift.pushNotifications.permission",
+            isOn: nil,
+            isInteractive: true,
+            accessibilityHint: "Opens notification permission settings."
+        )
+    }
+
+    private var permissionSettingsSubtitle: String {
+        switch notificationPermissionStatus {
+        case .notDetermined:
+            return "Ask iOS for permission to show test alerts."
+        case .denied:
+            return "Open Settings to enable notification alerts."
+        case .authorized, .provisional, .ephemeral:
+            return "Review this app’s notification permissions in Settings."
+        @unknown default:
+            return "Review notification access in Settings."
+        }
+    }
+
+    private func symbolName(for status: SimulatedNotification.NotificationStatus) -> String {
+        switch status {
+        case .scheduled: return "clock.fill"
+        case .delivered: return "checkmark.circle.fill"
+        case .interacted: return "hand.tap.fill"
+        case .dismissed: return "xmark.circle.fill"
+        case .failed: return "exclamationmark.triangle.fill"
+        }
+    }
+
+    private func color(for status: SimulatedNotification.NotificationStatus) -> UIColor {
+        switch status {
+        case .scheduled: return .systemOrange
+        case .delivered: return .systemGreen
+        case .interacted: return .systemBlue
+        case .dismissed: return .systemGray
+        case .failed: return .systemRed
+        }
+    }
+}
 
 extension PushNotificationController: UITableViewDataSource {
-    
-    func numberOfSections(in tableView: UITableView) -> Int {
-        return Section.allCases.count
+    func numberOfSections(in _: UITableView) -> Int {
+        Section.allCases.count
     }
-    
+
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        guard let sectionType = Section(rawValue: section) else { return 0 }
-        
-        switch sectionType {
-        case .status:
-            return 2 // Enable/Disable + Permission Status
-        case .quickActions:
-            return 4 // Create, Templates, Test Scenarios, Clear History
-        case .templates:
-            return min(simulator.templates.count + 1, 6) // Show max 5 templates + "View All"
-        case .history:
-            return min(simulator.notificationHistory.count + 1, 6) // Show max 5 recent + "View All"
-        case .configuration:
-            return 3 // Settings, Permissions, About
-        }
+        guard let section = Section(rawValue: section) else { return 0 }
+        return rowCount(for: section)
     }
-    
-    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        guard let sectionType = Section(rawValue: indexPath.section) else {
+
+    func tableView(
+        _ tableView: UITableView,
+        cellForRowAt indexPath: IndexPath
+    ) -> UITableViewCell {
+        guard let section = Section(rawValue: indexPath.section) else {
             return UITableViewCell()
         }
-        
-        switch sectionType {
-        case .status:
-            return statusCellForRow(at: indexPath.row)
-        case .quickActions:
-            return quickActionCellForRow(at: indexPath.row)
-        case .templates:
-            return templateCellForRow(at: indexPath.row)
-        case .history:
-            return historyCellForRow(at: indexPath.row)
-        case .configuration:
-            return configurationCellForRow(at: indexPath.row)
+
+        if section == .overview {
+            let cell = tableView.dequeueReusableCell(
+                withIdentifier: PushNotificationSummaryCell.identifier,
+                for: indexPath
+            ) as! PushNotificationSummaryCell
+            cell.configure(
+                isEnabled: simulator.isEnabled,
+                templateCount: simulator.templates.count,
+                historyCount: simulator.notificationHistory.count
+            )
+            return cell
         }
-    }
-    
-    func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        guard let sectionType = Section(rawValue: section) else { return nil }
-        return sectionType.title
-    }
-}
 
-// MARK: - Cell Creation Methods
-
-extension PushNotificationController {
-    
-    private func statusCellForRow(at row: Int) -> UITableViewCell {
-        switch row {
-        case 0:
-            guard let cell = tableView.dequeueReusableCell(withIdentifier: "SwitchCell") as? MenuSwitchTableViewCell else {
-                return UITableViewCell()
-            }
-            
-            cell.titleLabel.text = "Enable Simulation"
-            cell.valueSwitch.isOn = simulator.isEnabled
-            cell.delegate = self
-            return cell
-            
-        case 1:
-            let cell = tableView.dequeueReusableCell(withIdentifier: "Cell") ?? UITableViewCell()
-            cell.textLabel?.text = "Permission Status"
-            
-            let status: String
-            let color: UIColor
-            
-            switch notificationPermissionStatus {
-            case .authorized:
-                status = "✅ Authorized"
-                color = .systemGreen
-            case .denied:
-                status = "❌ Denied"
-                color = .systemRed
-            case .notDetermined:
-                status = "⏳ Not Determined"
-                color = .systemOrange
-            case .provisional:
-                status = "⚠️ Provisional"
-                color = .systemYellow
-            case .ephemeral:
-                status = "📱 Ephemeral"
-                color = .systemBlue
-            @unknown default:
-                status = "❓ Unknown"
-                color = .systemGray
-            }
-            
-            cell.detailTextLabel?.text = status
-            cell.detailTextLabel?.textColor = color
-            cell.selectionStyle = .none
-            return cell
-            
-        default:
+        guard let content = cardContent(at: indexPath) else {
             return UITableViewCell()
         }
+
+        let cell = tableView.dequeueReusableCell(
+            withIdentifier: DebugSwiftFeatureCardCell.identifier,
+            for: indexPath
+        ) as! DebugSwiftFeatureCardCell
+        cell.delegate = content.isOn == nil ? nil : self
+        cell.configure(
+            title: content.title,
+            subtitle: content.subtitle,
+            symbolName: content.symbolName,
+            symbolColor: content.symbolColor,
+            isOn: content.isOn,
+            accessibilityIdentifier: content.accessibilityIdentifier
+        )
+        cell.accessibilityHint = content.accessibilityHint
+        cell.isUserInteractionEnabled = content.isInteractive
+        cell.alpha = content.isInteractive ? 1 : 0.58
+        return cell
     }
-    
-    private func quickActionCellForRow(at row: Int) -> UITableViewCell {
-        let cell = tableView.dequeueReusableCell(withIdentifier: "Cell") ?? UITableViewCell()
-        
-        switch row {
-        case 0:
-            cell.textLabel?.text = "➕ Create Notification"
-            cell.accessoryType = .disclosureIndicator
-        case 1:
-            cell.textLabel?.text = "📋 Manage Templates"
-            cell.accessoryType = .disclosureIndicator
-        case 2:
-            cell.textLabel?.text = "🎭 Test Scenarios"
-            cell.accessoryType = .disclosureIndicator
-        case 3:
-            cell.textLabel?.text = "🗑️ Clear History"
-            cell.textLabel?.textColor = .systemRed
-            cell.accessoryType = .none
+
+    func tableView(_: UITableView, titleForHeaderInSection section: Int) -> String? {
+        guard let section = Section(rawValue: section) else { return nil }
+        switch section {
+        case .overview:
+            return nil
+        case .templates:
+            return "Templates (\(simulator.templates.count))"
+        case .history:
+            return "Recent Activity (\(simulator.notificationHistory.count))"
         default:
-            break
+            return section.title
         }
-        
-        return cell
     }
-    
-    private func templateCellForRow(at row: Int) -> UITableViewCell {
-        let cell = tableView.dequeueReusableCell(withIdentifier: "Cell") ?? UITableViewCell()
-        
-        if row < simulator.templates.count {
-            let template = simulator.templates[row]
-            cell.textLabel?.text = template.name
-            cell.detailTextLabel?.text = template.title
-            cell.accessoryType = .disclosureIndicator
-        } else {
-            cell.textLabel?.text = "View All Templates (\(simulator.templates.count))"
-            cell.accessoryType = .disclosureIndicator
-            cell.textLabel?.textColor = .systemBlue
-        }
-        
-        return cell
-    }
-    
-    private func historyCellForRow(at row: Int) -> UITableViewCell {
-        let cell = tableView.dequeueReusableCell(withIdentifier: "Cell") ?? UITableViewCell()
-        
-        if row < simulator.notificationHistory.count {
-            let notification = simulator.notificationHistory[row]
-            cell.textLabel?.text = notification.title
-            cell.detailTextLabel?.text = "\(notification.status.emoji) \(notification.status.rawValue)"
-            cell.accessoryType = .disclosureIndicator
-        } else {
-            cell.textLabel?.text = "View All History (\(simulator.notificationHistory.count))"
-            cell.accessoryType = .disclosureIndicator
-            cell.textLabel?.textColor = .systemBlue
-        }
-        
-        return cell
-    }
-    
-    private func configurationCellForRow(at row: Int) -> UITableViewCell {
-        let cell = tableView.dequeueReusableCell(withIdentifier: "Cell") ?? UITableViewCell()
-        
-        switch row {
-        case 0:
-            cell.textLabel?.text = "⚙️ Settings"
-            cell.accessoryType = .disclosureIndicator
-        case 1:
-            cell.textLabel?.text = "🔔 Request Permissions"
-            cell.accessoryType = .none
-        case 2:
-            cell.textLabel?.text = "ℹ️ About Push Simulation"
-            cell.accessoryType = .disclosureIndicator
-        default:
-            break
-        }
-        
-        return cell
+
+    func tableView(
+        _: UITableView,
+        willDisplayHeaderView view: UIView,
+        forSection _: Int
+    ) {
+        guard let header = view as? UITableViewHeaderFooterView else { return }
+        header.textLabel?.font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(
+            for: .systemFont(ofSize: 14, weight: .semibold)
+        )
+        header.textLabel?.textColor = DebugSwiftTheme.Colors.secondaryText
+        header.textLabel?.adjustsFontForContentSizeCategory = true
+        header.textLabel?.numberOfLines = 0
+        header.contentView.backgroundColor = DebugSwiftTheme.Colors.canvas
     }
 }
-
-// MARK: - UITableViewDelegate
 
 extension PushNotificationController: UITableViewDelegate {
-    
+    func tableView(
+        _ tableView: UITableView,
+        heightForHeaderInSection section: Int
+    ) -> CGFloat {
+        guard Section(rawValue: section) != .overview else { return .leastNormalMagnitude }
+        return UITableView.automaticDimension
+    }
+
+    func tableView(_: UITableView, heightForRowAt _: IndexPath) -> CGFloat {
+        UITableView.automaticDimension
+    }
+
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        tableView.deselectRow(at: indexPath, animated: true)
-        
-        guard let sectionType = Section(rawValue: indexPath.section) else { return }
-        
-        switch sectionType {
-        case .status:
-            handleStatusSelection(at: indexPath.row)
+        tableView.deselectRow(at: indexPath, animated: false)
+        guard let section = Section(rawValue: indexPath.section) else { return }
+
+        switch section {
+        case .overview:
+            break
+        case .simulation:
+            if indexPath.row == 1 {
+                requestOrOpenNotificationSettings()
+            }
         case .quickActions:
             handleQuickActionSelection(at: indexPath.row)
         case .templates:
             handleTemplateSelection(at: indexPath.row)
         case .history:
             handleHistorySelection(at: indexPath.row)
-        case .configuration:
-            handleConfigurationSelection(at: indexPath.row)
+        case .settings:
+            handleSettingsSelection(at: indexPath.row)
         }
     }
-    
-    private func handleStatusSelection(at row: Int) {
-        if row == 1 {
-            // Open system settings for notifications
-            if let settingsUrl = URL(string: UIApplication.openSettingsURLString),
-               UIApplication.shared.canOpenURL(settingsUrl) {
-                UIApplication.shared.open(settingsUrl)
-            }
-        }
-    }
-    
+
     private func handleQuickActionSelection(at row: Int) {
         switch row {
         case 0:
-            let createController = PushNotificationCreateController()
-            navigationController?.pushViewController(createController, animated: true)
+            navigationController?.pushViewController(PushNotificationCreateController(), animated: true)
         case 1:
-            let templatesController = PushNotificationTemplatesController()
-            navigationController?.pushViewController(templatesController, animated: true)
+            navigationController?.pushViewController(PushNotificationTemplatesController(), animated: true)
         case 2:
             showTestScenariosActionSheet()
         case 3:
+            guard !simulator.notificationHistory.isEmpty else { return }
             showClearHistoryAlert()
         default:
             break
         }
     }
-    
+
     private func handleTemplateSelection(at row: Int) {
-        if row < simulator.templates.count {
-            let template = simulator.templates[row]
-            showTemplateActionSheet(for: template)
-        } else {
-            let templatesController = PushNotificationTemplatesController()
-            navigationController?.pushViewController(templatesController, animated: true)
+        guard row < visibleTemplateCount else {
+            navigationController?.pushViewController(PushNotificationTemplatesController(), animated: true)
+            return
         }
+
+        let template = simulator.templates[row]
+        showTemplateActionSheet(for: template, at: IndexPath(row: row, section: Section.templates.rawValue))
     }
-    
+
     private func handleHistorySelection(at row: Int) {
-        if row < simulator.notificationHistory.count {
-            let notification = simulator.notificationHistory[row]
-            showNotificationDetailAlert(for: notification)
-        } else {
-            let historyController = PushNotificationHistoryController()
-            navigationController?.pushViewController(historyController, animated: true)
+        guard row < visibleHistoryCount else {
+            navigationController?.pushViewController(PushNotificationHistoryController(), animated: true)
+            return
         }
+
+        let notification = simulator.notificationHistory[row]
+        showNotificationDetailAlert(for: notification)
     }
-    
-    private func handleConfigurationSelection(at row: Int) {
+
+    private func handleSettingsSelection(at row: Int) {
         switch row {
         case 0:
-            let settingsController = PushNotificationSettingsController()
-            navigationController?.pushViewController(settingsController, animated: true)
+            navigationController?.pushViewController(PushNotificationSettingsController(), animated: true)
         case 1:
-            DebugSwift.PushNotification.enableSimulation()
-            tableView.reloadData()
+            requestOrOpenNotificationSettings()
         case 2:
             showAboutAlert()
         default:
             break
         }
     }
-}
 
-// MARK: - Action Sheets and Alerts
+    private func requestOrOpenNotificationSettings() {
+        guard notificationPermissionStatus == .notDetermined else {
+            openApplicationSettings()
+            return
+        }
 
-extension PushNotificationController {
-    
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound]) { [weak self] _, _ in
+            DispatchQueue.main.async {
+                self?.updateNotificationPermissionStatus()
+            }
+        }
+    }
+
+    private func openApplicationSettings() {
+        guard let settingsURL = URL(string: UIApplication.openSettingsURLString) else { return }
+        UIApplication.shared.open(settingsURL)
+    }
+
     private func showTestScenariosActionSheet() {
-        let alert = UIAlertController(title: "Test Scenarios", message: "Choose a scenario to test", preferredStyle: .actionSheet)
-        
-        alert.addAction(UIAlertAction(title: "📱 Message Flow", style: .default) { _ in
+        let alert = UIAlertController(
+            title: "Test Scenarios",
+            message: "Choose a ready-made notification flow.",
+            preferredStyle: .actionSheet
+        )
+
+        alert.addAction(UIAlertAction(title: "Message Flow", style: .default) { _ in
             DebugSwift.PushNotification.runTestScenario(.messageFlow)
         })
-        
-        alert.addAction(UIAlertAction(title: "📰 News Updates", style: .default) { _ in
+        alert.addAction(UIAlertAction(title: "News Updates", style: .default) { _ in
             DebugSwift.PushNotification.runTestScenario(.newsUpdates)
         })
-        
-        alert.addAction(UIAlertAction(title: "🛍️ Marketing Campaign", style: .default) { _ in
+        alert.addAction(UIAlertAction(title: "Marketing Campaign", style: .default) { _ in
             DebugSwift.PushNotification.runTestScenario(.marketingCampaign)
         })
-        
-        alert.addAction(UIAlertAction(title: "⚠️ System Alerts", style: .default) { _ in
+        alert.addAction(UIAlertAction(title: "System Alerts", style: .default) { _ in
             DebugSwift.PushNotification.runTestScenario(.systemAlerts)
         })
-        
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        
+
         if let popover = alert.popoverPresentationController {
             popover.sourceView = tableView
-            popover.sourceRect = tableView.rectForRow(at: IndexPath(row: 2, section: 1))
+            popover.sourceRect = tableView.rectForRow(
+                at: IndexPath(row: 2, section: Section.quickActions.rawValue)
+            )
         }
-        
+
         present(alert, animated: true)
     }
-    
-    private func showTemplateActionSheet(for template: NotificationTemplate) {
-        let alert = UIAlertController(title: template.name, message: template.title, preferredStyle: .actionSheet)
-        
-        alert.addAction(UIAlertAction(title: "🚀 Send Now", style: .default) { _ in
+
+    private func showTemplateActionSheet(for template: NotificationTemplate, at indexPath: IndexPath) {
+        let alert = UIAlertController(
+            title: template.name,
+            message: template.title,
+            preferredStyle: .actionSheet
+        )
+
+        alert.addAction(UIAlertAction(title: "Send Now", style: .default) { _ in
             DebugSwift.PushNotification.simulateFromTemplate(template.name)
         })
-        
-        alert.addAction(UIAlertAction(title: "⏰ Send in 5s", style: .default) { _ in
-            DebugSwift.PushNotification.simulateFromTemplate(template.name, delay: 5.0)
+        alert.addAction(UIAlertAction(title: "Send in 5 Seconds", style: .default) { _ in
+            DebugSwift.PushNotification.simulateFromTemplate(template.name, delay: 5)
         })
-        
-        alert.addAction(UIAlertAction(title: "✏️ Edit Template", style: .default) { _ in
-            // Navigate to edit template
-        })
-        
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        
+
         if let popover = alert.popoverPresentationController {
             popover.sourceView = tableView
+            popover.sourceRect = tableView.rectForRow(at: indexPath)
         }
-        
+
         present(alert, animated: true)
     }
-    
+
     private func showClearHistoryAlert() {
         let alert = UIAlertController(
-            title: "Clear History",
-            message: "Are you sure you want to clear all notification history?",
+            title: "Clear Notification History?",
+            message: "This removes all recorded notifications from this device.",
             preferredStyle: .alert
         )
-        
-        alert.addAction(UIAlertAction(title: "Clear", style: .destructive) { _ in
+        alert.addAction(UIAlertAction(title: "Clear History", style: .destructive) { [weak self] _ in
             DebugSwift.PushNotification.clearHistory()
-            self.tableView.reloadData()
+            self?.tableView.reloadData()
         })
-        
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        
         present(alert, animated: true)
     }
-    
+
     private func showNotificationDetailAlert(for notification: SimulatedNotification) {
         let message = """
-        Status: \(notification.status.emoji) \(notification.status.rawValue)
+        Status: \(notification.status.rawValue)
         Trigger: \(notification.trigger.description)
         Scheduled: \(DateFormatter.localizedString(from: notification.scheduledDate, dateStyle: .short, timeStyle: .short))
+
+        \(notification.body)
         """
-        
-        let alert = UIAlertController(title: notification.title, message: message, preferredStyle: .alert)
-        
-        alert.addAction(UIAlertAction(title: "Simulate Interaction", style: .default) { _ in
+        let alert = UIAlertController(
+            title: notification.title,
+            message: message,
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "Simulate Interaction", style: .default) { [weak self] _ in
             DebugSwift.PushNotification.simulateInteraction(identifier: notification.id)
-            self.tableView.reloadData()
+            self?.tableView.reloadData()
         })
-        
-        alert.addAction(UIAlertAction(title: "Remove", style: .destructive) { _ in
+        alert.addAction(UIAlertAction(title: "Remove", style: .destructive) { [weak self] _ in
             DebugSwift.PushNotification.removeNotification(id: notification.id)
-            self.tableView.reloadData()
+            self?.tableView.reloadData()
         })
-        
         alert.addAction(UIAlertAction(title: "Close", style: .cancel))
-        
         present(alert, animated: true)
     }
-    
+
     private func showAboutAlert() {
         let message = """
-        Push Notification Simulation allows you to test push notifications using local notifications without requiring a server.
-        
-        Features:
-        • Simulate different notification types
-        • Test foreground/background scenarios
-        • Template management
-        • Notification history tracking
-        • Custom test scenarios
-        
-        Perfect for testing notification handling, UI responses, and user interactions during development.
+        Push Notification Simulation lets you test local notification delivery without a push server.
+
+        Create payloads, reuse templates, exercise delivery scenarios, and inspect notification interactions.
         """
-        
-        let alert = UIAlertController(title: "About Push Simulation", message: message, preferredStyle: .alert)
+        let alert = UIAlertController(title: "About Simulation", message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Got it", style: .default))
         present(alert, animated: true)
     }
 }
 
-// MARK: - MenuSwitchTableViewCellDelegate
-
-extension PushNotificationController: MenuSwitchTableViewCellDelegate {
-    func menuSwitchTableViewCell(_ cell: MenuSwitchTableViewCell, didSetOn isOn: Bool) {
+extension PushNotificationController: DebugSwiftFeatureCardCellDelegate {
+    func debugSwiftFeatureCardCell(_ cell: DebugSwiftFeatureCardCell, didSetOn isOn: Bool) {
         if isOn {
             DebugSwift.PushNotification.enableSimulation()
         } else {
@@ -537,4 +764,4 @@ extension PushNotificationController: MenuSwitchTableViewCellDelegate {
         }
         tableView.reloadData()
     }
-} 
+}

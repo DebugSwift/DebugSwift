@@ -31,9 +31,9 @@ struct BaseTableControllerTests {
         #expect(controller.tableView.style == .plain)
     }
 
-    @Test("ViewWillAppear sets large titles")
+    @Test("ViewWillAppear keeps titles compact")
     @MainActor
-    func viewWillAppearSetsLargeTitles() async {
+    func viewWillAppearKeepsTitlesCompact() async {
         // Given
         let controller = BaseTableController()
         let navigationController = UINavigationController(rootViewController: controller)
@@ -42,7 +42,7 @@ struct BaseTableControllerTests {
         controller.viewWillAppear(false)
 
         // Then
-        #expect(navigationController.navigationBar.prefersLargeTitles == true)
+        #expect(navigationController.navigationBar.prefersLargeTitles == false)
     }
 
     @Test("Configure appearance overrides user interface style")
@@ -59,5 +59,30 @@ struct BaseTableControllerTests {
         if #available(iOS 13.0, *) {
             #expect(controller.overrideUserInterfaceStyle == expectedStyle)
         }
+    }
+
+    @Test("Filter actions expose accessible labels")
+    @MainActor
+    func filterActionsExposeAccessibleLabels() async {
+        let controller = HTTPFilterController(currentFilter: HTTPRequestFilter()) { _ in }
+        let navigationController = UINavigationController(rootViewController: controller)
+        let window = UIWindow()
+        window.rootViewController = navigationController
+        window.makeKeyAndVisible()
+        controller.loadViewIfNeeded()
+
+        let items = [controller.navigationItem.leftBarButtonItem].compactMap { $0 }
+            + (controller.navigationItem.rightBarButtonItems ?? [])
+
+        #expect(items.compactMap(\.accessibilityLabel) == [
+            "Cancel filtering",
+            "Apply request filters",
+            "Clear all request filters"
+        ])
+        #expect(items.compactMap(\.accessibilityIdentifier) == [
+            "DebugSwift.filter.cancel",
+            "DebugSwift.filter.apply",
+            "DebugSwift.filter.clear"
+        ])
     }
 }

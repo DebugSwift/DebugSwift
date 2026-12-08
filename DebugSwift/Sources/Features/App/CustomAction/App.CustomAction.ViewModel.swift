@@ -22,6 +22,7 @@ final class AppCustomActionViewModel: NSObject, ResourcesGenericListViewModel {
 
     var isSearchActivated = false
     var isDeleteEnable: Bool { false }
+    var isShareEnable: Bool { false }
     var isCustomActionEnable: Bool { true }
 
     var reloadData: (() -> Void)?

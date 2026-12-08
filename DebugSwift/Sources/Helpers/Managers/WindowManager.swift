@@ -140,6 +140,13 @@ final class CustomWindow: UIWindow {
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         if WindowManager.isSelectingWindow { return true }
 
+        if let performanceWidget = rootViewController?.view.subviews
+            .compactMap({ $0 as? PerformanceWidgetView })
+            .first(where: { !$0.isHidden && $0.alpha > 0.01 }),
+           performanceWidget.point(inside: convert(point, to: performanceWidget), with: event) {
+            return true
+        }
+
         let ballView = FloatViewManager.shared.ballView
         if
             (ballView.window === self && ballView.point(inside: convert(point, to: ballView), with: event)) ||
@@ -148,5 +155,18 @@ final class CustomWindow: UIWindow {
         }
 
         return false
+    }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if let performanceWidget = rootViewController?.view.subviews
+            .compactMap({ $0 as? PerformanceWidgetView })
+            .first(where: { !$0.isHidden && $0.alpha > 0.01 }) {
+            let widgetPoint = convert(point, to: performanceWidget)
+            if let target = performanceWidget.hitTest(widgetPoint, with: event) {
+                return target
+            }
+        }
+
+        return super.hitTest(point, with: event)
     }
 }

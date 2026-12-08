@@ -11,8 +11,8 @@ import Foundation
 final class LocationViewModel: NSObject {
     var selectedIndex: Int = LocationToolkit.shared.indexSaved
 
-    var numberOfRows: Int {
-        LocationToolkit.shared.presetLocations.count + 1
+    var hasSelectedLocation: Bool {
+        LocationToolkit.shared.simulatedLocation != nil
     }
 
     var locations: [PresetLocation] {
@@ -32,6 +32,20 @@ final class LocationViewModel: NSObject {
     func resetLocation() {
         LocationToolkit.shared.simulatedLocation = nil
         selectedIndex = -1
+    }
+
+    func coordinateSummary(for location: PresetLocation) -> String {
+        let latitude = abs(location.latitude)
+        let latitudeDirection = location.latitude >= 0 ? "N" : "S"
+        let longitude = abs(location.longitude)
+        let longitudeDirection = location.longitude >= 0 ? "E" : "W"
+        return String(
+            format: "%.4f° %@ · %.4f° %@",
+            latitude,
+            latitudeDirection,
+            longitude,
+            longitudeDirection
+        )
     }
 
     func coordinateString(with location: CLLocation?) -> String {

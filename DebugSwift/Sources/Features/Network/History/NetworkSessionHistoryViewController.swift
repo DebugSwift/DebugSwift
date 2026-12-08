@@ -24,23 +24,17 @@ final class NetworkSessionHistoryViewController: BaseController {
     private lazy var tableView: UITableView = {
         let tableView = UITableView(frame: .zero, style: .grouped)
         tableView.translatesAutoresizingMaskIntoConstraints = false
-        tableView.backgroundColor = .black
-        tableView.separatorColor = .darkGray
         tableView.dataSource = self
         tableView.delegate = self
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "NetworkSessionCell")
         return tableView
     }()
 
-    private lazy var emptyStateLabel: UILabel = {
-        let label = UILabel()
-        label.textAlignment = .center
-        label.numberOfLines = 0
-        label.textColor = .secondaryLabel
-        label.font = .systemFont(ofSize: 15, weight: .regular)
-        label.text = "No session history available.\n\n\(retentionInfoText)"
-        return label
-    }()
+    private lazy var emptyStateView = DebugSwiftMessageStateView(
+        symbol: "clock.arrow.circlepath",
+        title: "No session history",
+        message: retentionInfoText
+    )
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -59,6 +53,7 @@ final class NetworkSessionHistoryViewController: BaseController {
 
     private func setupViews() {
         view.addSubview(tableView)
+        DebugSwiftTheme.apply(to: tableView)
         NSLayoutConstraint.activate([
             tableView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             tableView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
@@ -74,6 +69,7 @@ final class NetworkSessionHistoryViewController: BaseController {
             target: self,
             action: #selector(clearAllTapped)
         )
+        navigationItem.rightBarButtonItem?.accessibilityLabel = "Clear all saved sessions"
         updateNavigationItems()
     }
 
@@ -94,7 +90,12 @@ final class NetworkSessionHistoryViewController: BaseController {
 
     private func updateEmptyState() {
         if sessions.isEmpty {
-            tableView.backgroundView = emptyStateLabel
+            emptyStateView.configure(
+                symbol: "clock.arrow.circlepath",
+                title: "No session history",
+                message: retentionInfoText
+            )
+            tableView.backgroundView = emptyStateView
             tableView.separatorStyle = .none
         } else {
             tableView.backgroundView = nil
@@ -192,11 +193,13 @@ extension NetworkSessionHistoryViewController: UITableViewDataSource, UITableVie
         var content = cell.defaultContentConfiguration()
         content.text = DateFormatter.networkSessionCellTitleFormatter.string(from: session.startedAt)
         content.secondaryText = sessionSubtitle(session)
-        content.textProperties.color = .white
-        content.secondaryTextProperties.color = .lightGray
+        content.textProperties.color = DebugSwiftTheme.Colors.primaryText
+        content.secondaryTextProperties.color = DebugSwiftTheme.Colors.secondaryText
         content.secondaryTextProperties.numberOfLines = 2
 
-        cell.backgroundColor = .black
+        cell.backgroundColor = DebugSwiftTheme.Colors.canvas
+        cell.accessibilityLabel = "\(content.text ?? "Session"), \(content.secondaryText ?? "")"
+        cell.accessibilityTraits = .button
         cell.contentConfiguration = content
         cell.accessoryType = .disclosureIndicator
         return cell

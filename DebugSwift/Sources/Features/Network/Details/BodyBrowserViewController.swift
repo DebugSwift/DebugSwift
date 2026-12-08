@@ -26,9 +26,13 @@ final class BodyBrowserViewController: BaseTableController {
     private lazy var textView: UITextView = {
         let textView = UITextView()
         textView.translatesAutoresizingMaskIntoConstraints = false
-        textView.backgroundColor = .black
-        textView.textColor = .white
-        textView.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        textView.backgroundColor = DebugSwiftTheme.Colors.canvas
+        textView.textColor = DebugSwiftTheme.Colors.primaryText
+        textView.font = UIFontMetrics(forTextStyle: .body).scaledFont(
+            for: .monospacedSystemFont(ofSize: 12, weight: .regular)
+        )
+        textView.adjustsFontForContentSizeCategory = true
+        textView.textContainerInset = UIEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
         textView.isEditable = false
         textView.isSelectable = true
         return textView
@@ -45,7 +49,7 @@ final class BodyBrowserViewController: BaseTableController {
         self.data = data
         self.bodyTitle = title
         self.isRequest = isRequest
-        super.init()
+        super.init(style: .plain)
     }
     
     override func viewDidLoad() {
@@ -56,7 +60,7 @@ final class BodyBrowserViewController: BaseTableController {
     
     private func setupUI() {
         title = bodyTitle
-        view.backgroundColor = .black
+        view.backgroundColor = DebugSwiftTheme.Colors.canvas
         
         view.addSubview(loadingIndicator)
         
@@ -199,8 +203,10 @@ final class BodyBrowserViewController: BaseTableController {
         
         // Setup table view
         tableView.register(BodyKeyValueCell.self, forCellReuseIdentifier: "BodyKeyValueCell")
+        tableView.rowHeight = UITableView.automaticDimension
+        tableView.estimatedRowHeight = 56
         tableView.separatorStyle = .singleLine
-        tableView.separatorColor = .darkGray
+        tableView.separatorColor = DebugSwiftTheme.Colors.separator
         tableView.reloadData()
         
         // Always setup search for better UX
@@ -374,18 +380,22 @@ extension BodyBrowserViewController: UISearchResultsUpdating {
 final class BodyKeyValueCell: UITableViewCell {
     private let keyLabel: UILabel = {
         let label = UILabel()
-        label.font = .systemFont(ofSize: 14, weight: .medium)
-        label.textColor = .white
+        label.font = .preferredFont(forTextStyle: .subheadline)
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = DebugSwiftTheme.Colors.primaryText
         label.translatesAutoresizingMaskIntoConstraints = false
         label.numberOfLines = 0
+        label.lineBreakMode = .byCharWrapping
         return label
     }()
     
     private let valueLabel: UILabel = {
         let label = UILabel()
-        label.font = .systemFont(ofSize: 14, weight: .regular)
-        label.textColor = .lightGray
+        label.font = .preferredFont(forTextStyle: .subheadline)
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = DebugSwiftTheme.Colors.secondaryText
         label.numberOfLines = 0
+        label.lineBreakMode = .byWordWrapping
         label.translatesAutoresizingMaskIntoConstraints = false
         return label
     }()
@@ -400,13 +410,13 @@ final class BodyKeyValueCell: UITableViewCell {
     }
     
     private func setupUI() {
-        backgroundColor = .black
-        contentView.backgroundColor = .black
+        backgroundColor = DebugSwiftTheme.Colors.canvas
+        contentView.backgroundColor = DebugSwiftTheme.Colors.canvas
         selectionStyle = .none
         
         let stackView = UIStackView(arrangedSubviews: [keyLabel, valueLabel])
         stackView.axis = .horizontal
-        stackView.spacing = 16
+        stackView.spacing = DebugSwiftTheme.Spacing.medium
         stackView.alignment = .top
         stackView.distribution = .fill
         stackView.translatesAutoresizingMaskIntoConstraints = false
@@ -431,5 +441,6 @@ final class BodyKeyValueCell: UITableViewCell {
             keyLabel.text = key
             valueLabel.text = value
         }
+        accessibilityLabel = "\(key), \(value)"
     }
 }

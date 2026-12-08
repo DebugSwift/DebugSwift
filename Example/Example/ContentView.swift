@@ -20,6 +20,26 @@ struct ContentView: View {
     var body: some View {
         NavigationView {
             List {
+                Button {
+                    DebugSwift.debugViewControllerWillPresent()
+                    showDebugger = true
+                } label: {
+                    Label {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Open DebugSwift Inspector")
+                                .font(.headline)
+                            Text("Inspect requests and app diagnostics")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                    } icon: {
+                        Image(systemName: "ladybug")
+                            .foregroundColor(.accentColor)
+                    }
+                    .padding(.vertical, 4)
+                }
+                .accessibilityIdentifier("example.openInspector")
+
                 NavigationLink(destination: OSLogTestView()) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("OSLog Console Test")
@@ -197,6 +217,8 @@ struct ContentView: View {
                     } label: {
                         Image(systemName: showFloatingBall ? "circle.fill" : "circle.dotted")
                     }
+                    .accessibilityLabel("Toggle Floating DebugSwift HUD")
+                    .accessibilityIdentifier("example.toggleFloatingHUD")
 
                     Button {
                         DebugSwift.debugViewControllerWillPresent()
@@ -204,14 +226,16 @@ struct ContentView: View {
                     } label: {
                         Image(systemName: "ladybug")
                     }
-                    .fullScreenCover(isPresented: $showDebugger, onDismiss: {
-                        DebugSwift.debugViewControllerDidDismiss()
-                    }) {
-                        DebugViewControllerRepresentable(onDismiss: { showDebugger = false })
-                            .ignoresSafeArea()
-                    }
+                    .accessibilityLabel("Open DebugSwift inspector")
+                    .accessibilityIdentifier("example.openInspector")
                 }
             }
+        }
+        .fullScreenCover(isPresented: $showDebugger, onDismiss: {
+            DebugSwift.debugViewControllerDidDismiss()
+        }) {
+            DebugViewControllerRepresentable(onDismiss: { showDebugger = false })
+                .ignoresSafeArea()
         }
     }
 }
@@ -236,9 +260,11 @@ struct DebugViewControllerRepresentable: UIViewControllerRepresentable {
         let appearance = UINavigationBarAppearance()
         appearance.configureWithTransparentBackground()
         appearance.backgroundColor = .black
+        appearance.shadowColor = .clear
         nav.navigationBar.standardAppearance = appearance
         nav.navigationBar.scrollEdgeAppearance = appearance
         nav.navigationBar.compactAppearance = appearance
+        nav.navigationBar.shadowImage = UIImage()
         nav.overrideUserInterfaceStyle = .dark
         return nav
     }

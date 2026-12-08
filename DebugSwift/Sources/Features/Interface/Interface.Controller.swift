@@ -11,14 +11,52 @@ import UIKit
 final class InterfaceViewController: BaseController, MainFeatureType {
     var controllerType: DebugSwiftFeature { .interface }
 
-    private let tableView: UITableView = {
-        let tableView = UITableView()
-        tableView.translatesAutoresizingMaskIntoConstraints = false
-        tableView.backgroundColor = UIColor.black
-        tableView.separatorColor = .darkGray
+    private enum Section: Int, CaseIterable {
+        case visualFeedback
+        case appearance
+        case inspectionTools
 
+        var title: String {
+            switch self {
+            case .visualFeedback: return "Visual Feedback"
+            case .appearance: return "Appearance"
+            case .inspectionTools: return "Inspection Tools"
+            }
+        }
+
+        var features: [Features] {
+            switch self {
+            case .visualFeedback:
+                return [.colorize, .animations, .touches, .grid]
+            case .appearance:
+                return [.darkMode]
+            case .inspectionTools:
+                return [.measurement, .swiftUIRenderSettings, .docRecorder, .colorPalette]
+            }
+        }
+    }
+
+    private let tableView: UITableView = {
+        let tableView = UITableView(frame: .zero, style: .plain)
+        tableView.translatesAutoresizingMaskIntoConstraints = false
         return tableView
     }()
+
+    private var visibleSections: [Section] {
+        Section.allCases.filter { !features(in: $0).isEmpty }
+    }
+
+    private func features(in section: Section) -> [Features] {
+        let availableFeatures = Features.allCasesWithPermissions
+        return section.features.filter { availableFeatures.contains($0) }
+    }
+
+    private func feature(at indexPath: IndexPath) -> Features? {
+        guard visibleSections.indices.contains(indexPath.section) else { return nil }
+        let sectionFeatures = features(in: visibleSections[indexPath.section])
+        guard sectionFeatures.indices.contains(indexPath.row) else { return nil }
+        return sectionFeatures[indexPath.row]
+    }
 
     override init() {
         super.init()
@@ -33,6 +71,12 @@ final class InterfaceViewController: BaseController, MainFeatureType {
     override func viewDidLoad() {
         super.viewDidLoad()
         setupTable()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        guard let selectedIndexPath = tableView.indexPathForSelectedRow else { return }
+        tableView.deselectRow(at: selectedIndexPath, animated: animated)
     }
     
     private func setupNotifications() {
@@ -51,20 +95,19 @@ final class InterfaceViewController: BaseController, MainFeatureType {
     }
 
     func setupTable() {
+        DebugSwiftTheme.apply(to: tableView)
+        tableView.separatorStyle = .none
+        tableView.estimatedRowHeight = 88
+        tableView.estimatedSectionHeaderHeight = 40
         tableView.delegate = self
         tableView.dataSource = self
 
         tableView.register(
-            UITableViewCell.self,
-            forCellReuseIdentifier: .cell
+            DebugSwiftFeatureCardCell.self,
+            forCellReuseIdentifier: DebugSwiftFeatureCardCell.identifier
         )
 
-        tableView.register(
-            MenuSwitchTableViewCell.self,
-            forCellReuseIdentifier: MenuSwitchTableViewCell.identifier
-        )
-
-        view.backgroundColor = UIColor.black
+        view.backgroundColor = DebugSwiftTheme.Colors.canvas
         view.addSubview(tableView)
 
         NSLayoutConstraint.activate([
@@ -86,38 +129,67 @@ final class InterfaceViewController: BaseController, MainFeatureType {
 }
 
 extension InterfaceViewController: UITableViewDataSource, UITableViewDelegate {
-    func tableView(_: UITableView, numberOfRowsInSection _: Int) -> Int {
-        Features.allCasesWithPermissions.filter { $0.title != nil }.count
+    func numberOfSections(in _: UITableView) -> Int {
+        visibleSections.count
+    }
+
+    func tableView(_: UITableView, numberOfRowsInSection section: Int) -> Int {
+        guard visibleSections.indices.contains(section) else { return 0 }
+        return features(in: visibleSections[section]).count
+    }
+
+    func tableView(_: UITableView, titleForHeaderInSection section: Int) -> String? {
+        guard visibleSections.indices.contains(section) else { return nil }
+        return visibleSections[section].title
+    }
+
+    func tableView(
+        _: UITableView,
+        willDisplayHeaderView view: UIView,
+        forSection _: Int
+    ) {
+        guard let header = view as? UITableViewHeaderFooterView else { return }
+        header.textLabel?.font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(
+            for: .systemFont(ofSize: 14, weight: .semibold)
+        )
+        header.textLabel?.textColor = DebugSwiftTheme.Colors.secondaryText
+        header.textLabel?.adjustsFontForContentSizeCategory = true
+        header.textLabel?.numberOfLines = 0
     }
 
     func tableView(
         _ tableView: UITableView,
         cellForRowAt indexPath: IndexPath
     ) -> UITableViewCell {
-        let feature = Features.allCasesWithPermissions[indexPath.row]
-        let title = feature.title ?? ""
-
-        switch Features.allCasesWithPermissions[indexPath.row] {
-        case .grid, .swiftUIRenderSettings, .docRecorder, .colorPalette:
-            let cell = tableView.dequeueReusableCell(withIdentifier: "cell", for: indexPath)
-            cell.setup(title: title)
-            return cell
-        case .touches, .colorize, .animations, .darkMode, .measurement:
-            return toggleCell(
-                title: title,
-                index: indexPath.row,
-                isOn: feature.isOn == true
-            )
+        guard let feature = feature(at: indexPath), let title = feature.title else {
+            return UITableViewCell()
         }
+
+        let cell = tableView.dequeueReusableCell(
+            withIdentifier: DebugSwiftFeatureCardCell.identifier,
+            for: indexPath
+        ) as! DebugSwiftFeatureCardCell
+        cell.tag = feature.rawValue
+        cell.delegate = self
+        cell.configure(
+            title: title,
+            subtitle: feature.subtitle,
+            symbolName: feature.symbolName,
+            symbolColor: feature.symbolColor,
+            isOn: feature.isToggle ? feature.isOn : nil,
+            accessibilityIdentifier: "DebugSwift.interface.\(feature.rawValue)"
+        )
+        return cell
     }
 
     func tableView(_: UITableView, heightForRowAt _: IndexPath) -> CGFloat {
-        80.0
+        UITableView.automaticDimension
     }
 
     func tableView(_: UITableView, didSelectRowAt indexPath: IndexPath) {
+        guard let feature = feature(at: indexPath) else { return }
         var controller: UIViewController?
-        switch Features.allCasesWithPermissions[indexPath.row] {
+        switch feature {
         case .grid:
             controller = InterfaceGridController()
         case .swiftUIRenderSettings:
@@ -135,9 +207,10 @@ extension InterfaceViewController: UITableViewDataSource, UITableViewDelegate {
     }
 }
 
-extension InterfaceViewController: MenuSwitchTableViewCellDelegate {
-    func menuSwitchTableViewCell(_ cell: MenuSwitchTableViewCell, didSetOn isOn: Bool) {
-        switch Features.allCasesWithPermissions[cell.tag] {
+extension InterfaceViewController: DebugSwiftFeatureCardCellDelegate {
+    func debugSwiftFeatureCardCell(_ cell: DebugSwiftFeatureCardCell, didSetOn isOn: Bool) {
+        guard let feature = Features(rawValue: cell.tag) else { return }
+        switch feature {
         case .colorize:
             UserInterfaceToolkit.colorizedViewBordersEnabled = isOn
 
@@ -161,20 +234,6 @@ extension InterfaceViewController: MenuSwitchTableViewCellDelegate {
         }
     }
 
-    private func toggleCell(
-        title: String?,
-        index: Int,
-        isOn: Bool
-    ) -> UITableViewCell {
-        let cell = tableView.dequeueReusableCell(
-            withIdentifier: MenuSwitchTableViewCell.identifier
-        ) as? MenuSwitchTableViewCell ?? .init()
-        cell.titleLabel.text = title
-        cell.tag = index
-        cell.valueSwitch.isOn = isOn
-        cell.delegate = self
-        return cell
-    }
 }
 
 extension InterfaceViewController {
@@ -229,6 +288,66 @@ extension InterfaceViewController {
                 return DebugSwift.Measurement.isActive
             default:
                 return false
+            }
+        }
+
+        var subtitle: String {
+            switch self {
+            case .colorize:
+                return "Outline nested views with color."
+            case .animations:
+                return "Inspect animation timing."
+            case .touches:
+                return "Show touch points in the app."
+            case .grid:
+                return "Tune grid size, opacity and color."
+            case .darkMode:
+                return "Match the app’s appearance."
+            case .measurement:
+                return "Measure on-screen spacing."
+            case .swiftUIRenderSettings:
+                return "Inspect SwiftUI render updates."
+            case .docRecorder:
+                return "Capture screens and interactions."
+            case .colorPalette:
+                return "Extract colors from the UI."
+            }
+        }
+
+        var isToggle: Bool {
+            switch self {
+            case .colorize, .animations, .touches, .darkMode, .measurement:
+                return true
+            case .grid, .swiftUIRenderSettings, .docRecorder, .colorPalette:
+                return false
+            }
+        }
+
+        var symbolName: String {
+            switch self {
+            case .colorize: return "square.dashed"
+            case .animations: return "tortoise.fill"
+            case .touches: return "hand.tap"
+            case .grid: return "square.grid.3x3"
+            case .darkMode: return "moon.fill"
+            case .measurement: return "ruler"
+            case .swiftUIRenderSettings: return "arrow.triangle.2.circlepath"
+            case .docRecorder: return "record.circle"
+            case .colorPalette: return "eyedropper"
+            }
+        }
+
+        var symbolColor: UIColor {
+            switch self {
+            case .colorize: return DebugSwiftTheme.Colors.accent
+            case .animations: return DebugSwiftTheme.Colors.warning
+            case .touches: return DebugSwiftTheme.Colors.success
+            case .grid: return .systemCyan
+            case .darkMode: return .systemIndigo
+            case .measurement: return .systemYellow
+            case .swiftUIRenderSettings: return .systemPurple
+            case .docRecorder: return .systemPink
+            case .colorPalette: return .systemTeal
             }
         }
 

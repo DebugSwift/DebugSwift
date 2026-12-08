@@ -42,16 +42,88 @@ final class ResourcesViewController: BaseController, MainFeatureType {
                 "Security Audit"
             }
         }
+
+        var presentation: Presentation {
+            switch self {
+            case .fileManager:
+                Presentation(
+                    subtitle: "Browse app files and directories.",
+                    symbolName: "folder.fill",
+                    symbolColor: .systemBlue,
+                    accessibilityKey: "files"
+                )
+            case .userDefaults:
+                Presentation(
+                    subtitle: "Inspect and edit stored preferences.",
+                    symbolName: "slider.horizontal.3",
+                    symbolColor: .systemOrange,
+                    accessibilityKey: "userDefaults"
+                )
+            case .keychain:
+                Presentation(
+                    subtitle: "Review items stored in Keychain.",
+                    symbolName: "key.fill",
+                    symbolColor: .systemPurple,
+                    accessibilityKey: "keychain"
+                )
+            case .persistentData:
+                Presentation(
+                    subtitle: "Explore app persistence stores.",
+                    symbolName: "externaldrive.fill",
+                    symbolColor: .systemGreen,
+                    accessibilityKey: "persistentData"
+                )
+            case .coreData:
+                Presentation(
+                    subtitle: "Browse Core Data entities and records.",
+                    symbolName: "square.stack.3d.up.fill",
+                    symbolColor: .systemIndigo,
+                    accessibilityKey: "coreData"
+                )
+            case .swiftData:
+                Presentation(
+                    subtitle: "Browse SwiftData models and records.",
+                    symbolName: "shippingbox.fill",
+                    symbolColor: .systemCyan,
+                    accessibilityKey: "swiftData"
+                )
+            case .httpCookies:
+                Presentation(
+                    subtitle: "Inspect cookies used by web requests.",
+                    symbolName: "globe",
+                    symbolColor: .systemTeal,
+                    accessibilityKey: "httpCookies"
+                )
+            case .database:
+                Presentation(
+                    subtitle: "Inspect SQLite databases and tables.",
+                    symbolName: "tablecells",
+                    symbolColor: .systemYellow,
+                    accessibilityKey: "database"
+                )
+            case .securityAudit:
+                Presentation(
+                    subtitle: "Review sensitive data and app settings.",
+                    symbolName: "checkmark.shield.fill",
+                    symbolColor: .systemRed,
+                    accessibilityKey: "securityAudit"
+                )
+            }
+        }
+
+        struct Presentation {
+            let subtitle: String
+            let symbolName: String
+            let symbolColor: UIColor
+            let accessibilityKey: String
+        }
     }
 
     var controllerType: DebugSwiftFeature { .resources }
 
     private let tableView: UITableView = {
-        let tableView = UITableView()
+        let tableView = UITableView(frame: .zero, style: .plain)
         tableView.translatesAutoresizingMaskIntoConstraints = false
-        tableView.backgroundColor = UIColor.black
-        tableView.separatorColor = .darkGray
-
         return tableView
     }()
 
@@ -79,12 +151,17 @@ final class ResourcesViewController: BaseController, MainFeatureType {
     }
 
     func setupTable() {
+        DebugSwiftTheme.apply(to: tableView)
+        tableView.separatorStyle = .none
+        tableView.estimatedRowHeight = 88
+        tableView.contentInset.bottom = DebugSwiftTheme.Spacing.xLarge
+        tableView.verticalScrollIndicatorInsets.bottom = DebugSwiftTheme.Spacing.xLarge
         tableView.delegate = self
         tableView.dataSource = self
 
         tableView.register(
-            UITableViewCell.self,
-            forCellReuseIdentifier: .cell
+            DebugSwiftFeatureCardCell.self,
+            forCellReuseIdentifier: DebugSwiftFeatureCardCell.identifier
         )
 
         view.addSubview(tableView)
@@ -113,19 +190,29 @@ extension ResourcesViewController: UITableViewDataSource, UITableViewDelegate {
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let item = items[indexPath.row]
+        let presentation = item.presentation
         let cell = tableView.dequeueReusableCell(
-            withIdentifier: .cell,
+            withIdentifier: DebugSwiftFeatureCardCell.identifier,
             for: indexPath
+        ) as! DebugSwiftFeatureCardCell
+        cell.configure(
+            title: item.localized,
+            subtitle: presentation.subtitle,
+            symbolName: presentation.symbolName,
+            symbolColor: presentation.symbolColor,
+            isOn: nil,
+            accessibilityIdentifier: "DebugSwift.resources.\(presentation.accessibilityKey)"
         )
-        cell.setup(title: items[indexPath.row].localized)
         return cell
     }
 
     func tableView(_: UITableView, heightForRowAt _: IndexPath) -> CGFloat {
-        80.0
+        UITableView.automaticDimension
     }
 
-    func tableView(_: UITableView, didSelectRowAt indexPath: IndexPath) {
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: false)
         var controller: UIViewController?
         switch items[indexPath.row] {
         case .fileManager:

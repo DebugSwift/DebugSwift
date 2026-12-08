@@ -31,8 +31,9 @@ final class UITableViewCellTests: XCTestCase {
 
         // Then
         XCTAssertEqual(cell.textLabel?.text, title)
-        XCTAssertEqual(cell.textLabel?.textColor, UIColor.white)
-        XCTAssertEqual(cell.textLabel?.font, UIFont.systemFont(ofSize: 16))
+        XCTAssertEqual(cell.textLabel?.textColor, DebugSwiftTheme.Colors.primaryText)
+        XCTAssertEqual(cell.textLabel?.font?.pointSize ?? 0, 16, accuracy: 0.1)
+        XCTAssertTrue(cell.textLabel?.adjustsFontForContentSizeCategory == true)
     }
 
     func testSetupWithSubtitle() throws {
@@ -44,8 +45,9 @@ final class UITableViewCellTests: XCTestCase {
         cell.setup(title: title, subtitle: subtitle)
 
         // Then
-        XCTAssertEqual(cell.textLabel?.textColor, UIColor.white)
-        XCTAssertEqual(cell.textLabel?.font, UIFont.systemFont(ofSize: 16))
+        XCTAssertEqual(cell.textLabel?.textColor, DebugSwiftTheme.Colors.primaryText)
+        XCTAssertEqual(cell.textLabel?.font?.pointSize ?? 0, 16, accuracy: 0.1)
+        XCTAssertTrue(cell.textLabel?.adjustsFontForContentSizeCategory == true)
         XCTAssertNotNil(cell.textLabel?.attributedText)
     }
 
@@ -86,6 +88,6 @@ final class UITableViewCellTests: XCTestCase {
 
         // Then
         XCTAssertEqual(cell.textLabel?.text, title)
-        XCTAssertEqual(cell.textLabel?.font, UIFont.systemFont(ofSize: 16 * scale))
+        XCTAssertEqual(cell.textLabel?.font?.pointSize ?? 0, 16 * scale, accuracy: 0.1)
     }
 }

@@ -11,11 +11,8 @@ import UIKit
 
 final class LocationViewController: BaseController {
     private let tableView: UITableView = {
-        let tableView = UITableView()
+        let tableView = UITableView(frame: .zero, style: .plain)
         tableView.translatesAutoresizingMaskIntoConstraints = false
-        tableView.backgroundColor = UIColor.black
-        tableView.separatorColor = .darkGray
-
         return tableView
     }()
 
@@ -42,12 +39,19 @@ final class LocationViewController: BaseController {
     }
 
     func setupTable() {
+        DebugSwiftTheme.apply(to: tableView)
+        tableView.separatorStyle = .none
+        tableView.rowHeight = UITableView.automaticDimension
+        tableView.estimatedRowHeight = 88
+        tableView.estimatedSectionHeaderHeight = 76
+        if #available(iOS 15.0, *) {
+            tableView.sectionHeaderTopPadding = 0
+        }
         tableView.delegate = self
         tableView.dataSource = self
-
         tableView.register(
-            UITableViewCell.self,
-            forCellReuseIdentifier: .cell
+            LocationOptionCell.self,
+            forCellReuseIdentifier: LocationOptionCell.identifier
         )
 
         view.addSubview(tableView)
@@ -60,11 +64,14 @@ final class LocationViewController: BaseController {
         ])
 
         addRightBarButton(
-            image: .named("clear", default: "Clean"),
+            image: UIImage(systemName: "location.slash.circle"),
             tintColor: .red
         ) { [weak self] in
             self?.resetLocation()
         }
+        resetButton?.accessibilityLabel = "Reset simulated location"
+        resetButton?.accessibilityHint = "Clears the active simulated location."
+        resetButton?.isEnabled = viewModel.hasSelectedLocation
     }
 
     func setup() {
@@ -73,12 +80,12 @@ final class LocationViewController: BaseController {
 }
 
 extension LocationViewController: UITableViewDataSource, UITableViewDelegate {
-    func tableView(_: UITableView, numberOfRowsInSection _: Int) -> Int {
-        viewModel.numberOfRows
+    func numberOfSections(in _: UITableView) -> Int {
+        2
     }
 
-    func numberOfSections(in _: UITableView) -> Int {
-        1
+    func tableView(_: UITableView, numberOfRowsInSection section: Int) -> Int {
+        section == 0 ? 1 : viewModel.locations.count
     }
 
     func tableView(
@@ -86,40 +93,71 @@ extension LocationViewController: UITableViewDataSource, UITableViewDelegate {
         cellForRowAt indexPath: IndexPath
     ) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(
-            withIdentifier: .cell,
+            withIdentifier: LocationOptionCell.identifier,
             for: indexPath
-        )
-        let image = UIImage.named("checkmark.circle")
-        if indexPath.row == 0 {
-            cell.setup(
-                title: "Custom...",
-                subtitle: viewModel.customDescription,
-                image: viewModel.customSelected ? image : nil
+        ) as! LocationOptionCell
+
+        if indexPath.section == 0 {
+            cell.configure(
+                title: "Choose on map",
+                subtitle: viewModel.customDescription ?? "Pick a point anywhere on the map",
+                symbolName: "map.fill",
+                symbolColor: .systemTeal,
+                isSelected: viewModel.customSelected,
+                showsDisclosure: true,
+                accessibilityIdentifier: "DebugSwift.location.custom"
             )
             return cell
         }
-        let location = viewModel.locations[indexPath.row - 1]
-        cell.setup(
+
+        let location = viewModel.locations[indexPath.row]
+        cell.configure(
             title: location.title,
-            image: indexPath.row == viewModel.selectedIndex ? image : nil
+            subtitle: viewModel.coordinateSummary(for: location),
+            symbolName: "mappin.and.ellipse",
+            symbolColor: .systemBlue,
+            isSelected: viewModel.selectedIndex == indexPath.row + 1,
+            showsDisclosure: false,
+            accessibilityIdentifier: "DebugSwift.location.preset.\(indexPath.row)"
         )
         return cell
     }
 
-    func tableView(_: UITableView, heightForRowAt _: IndexPath) -> CGFloat {
-        80.0
+    func tableView(_: UITableView, viewForHeaderInSection section: Int) -> UIView? {
+        let header = LocationSectionHeaderView()
+        if section == 0 {
+            header.configure(
+                title: "Custom location",
+                subtitle: "Choose any point on the map."
+            )
+        } else {
+            header.configure(
+                title: "Preset locations",
+                subtitle: "Quickly switch to a common test destination."
+            )
+        }
+        return header
+    }
+
+    func tableView(_: UITableView, heightForHeaderInSection _: Int) -> CGFloat {
+        UITableView.automaticDimension
+    }
+
+    func tableView(_: UITableView, heightForFooterInSection _: Int) -> CGFloat {
+        .leastNormalMagnitude
     }
 
     func tableView(_: UITableView, didSelectRowAt indexPath: IndexPath) {
-        if indexPath.row == .zero {
+        tableView.deselectRow(at: indexPath, animated: false)
+        if indexPath.section == 0 {
             let controller = MapSelectionViewController(
                 selectedLocation: LocationToolkit.shared.simulatedLocation,
                 delegate: self
             )
             navigationController?.pushViewController(controller, animated: true)
         } else {
-            viewModel.selectedIndex = indexPath.row
-            let location = viewModel.locations[indexPath.row - 1]
+            viewModel.selectedIndex = indexPath.row + 1
+            let location = viewModel.locations[indexPath.row]
             LocationToolkit.shared.simulatedLocation = CLLocation(
                 latitude: location.latitude,
                 longitude: location.longitude

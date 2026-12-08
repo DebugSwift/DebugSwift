@@ -122,16 +122,21 @@ final class ColorPaletteExtractor {
         var alphaForHue: CGFloat = 0
         resolved.getHue(&h, saturation: &s, brightness: &br, alpha: &alphaForHue)
 
+        let red = Int((r * 255).rounded())
+        let green = Int((g * 255).rounded())
+        let blue = Int((b * 255).rounded())
+        let hex = String(format: "#%02lX%02lX%02lX", red, green, blue)
+
         colorMap[key] = ColorInfo(
             id: UUID(),
             color: resolved,
             name: nil,
             usageCount: 1,
             locations: [location],
-            hex: resolved.hexString,
-            red: Int((r * 255).rounded()),
-            green: Int((g * 255).rounded()),
-            blue: Int((b * 255).rounded()),
+            hex: hex,
+            red: red,
+            green: green,
+            blue: blue,
             hue: h,
             saturation: s,
             brightness: br,

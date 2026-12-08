@@ -9,11 +9,6 @@
 import UIKit
 
 final class AppViewModel: NSObject {
-    @MainActor
-    var infos: [UserInfo.Info] {
-        UserInfo.infos
-    }
-
     var customInfos: [CustomData] {
         DebugSwift.App.shared.customInfo?() ?? []
     }

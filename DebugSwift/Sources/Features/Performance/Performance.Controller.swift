@@ -16,12 +16,14 @@ final class PerformanceViewController: BaseTableController, PerformanceToolkitDe
     private let ioMonitor = DiskIOMonitor.shared
     private let diskAnalyzer = DiskAnalyzer()
     private let batteryMonitor = BatteryMonitor.shared
+    private var isOpenFilesExpanded = false
 
     private var isDiskMonitoringEnabled: Bool {
         get { UserDefaults.standard.bool(forKey: "debugswift.disk.monitoringEnabled") }
         set {
             UserDefaults.standard.set(newValue, forKey: "debugswift.disk.monitoringEnabled")
             if newValue { ioMonitor.start() } else { ioMonitor.stop() }
+            if !newValue { isOpenFilesExpanded = false }
             tableView.reloadData()
         }
     }
@@ -53,43 +55,46 @@ final class PerformanceViewController: BaseTableController, PerformanceToolkitDe
         }
     }
 
-    enum Identifier: String {
-        case value = "ValueTableViewCell"
-        case leak = "LeakTableViewCell"
-        case memoryWarning = "MemoryWarningTableViewCell"
-        case frameDropTimeline = "FrameDropTimelineRowCell"
-        case hangEvents = "HangEventsRowCell"
-        case superCall = "SuperCallTableViewCell"
-        case backtrace = "BacktraceTableViewCell"
-
-        init?(rawValue: String?) {
-            guard let rawValue else { return nil }
-            self.init(rawValue: rawValue)
-        }
-    }
-
     private enum Section: Int, CaseIterable {
-        case widget
-        case cpu
-        case memory
+        case liveMetrics
+        case display
         case frameDrops
-        case leaks
-        case superCall
-        case diskToggle
-        case diskMetrics
+        case battery
+        case diskActivity
         case diskUsage
         case openFiles
-        case batteryToggle
-        case batteryStatus
-        case batteryHistory
+        case diagnostics
         case hangDetection
         case backtrace
+        case memoryPressure
+    }
+
+    private enum DiagnosticItem: Equatable {
+        case leaks
+        case threadChecker
+        case superCall
+    }
+
+    private var diagnosticItems: [DiagnosticItem] {
+        var items: [DiagnosticItem] = []
+        let disabledFeatures = DebugSwift.App.shared.disableMethods
+        if !disabledFeatures.contains(.leaksDetector) {
+            items.append(contentsOf: [.leaks, .threadChecker])
+        }
+        if !disabledFeatures.contains(.superCallDetector) {
+            items.append(.superCall)
+        }
+        return items
+    }
+
+    private var batteryStatusRowCount: Int {
+        isBatteryMonitoringEnabled && batteryMonitor.isAvailable ? 3 : 0
     }
 
     // MARK: - UIViewController Lifecycle
 
     override init() {
-        super.init()
+        super.init(style: .plain)
         performanceToolkit.delegate = self
         setup()
     }
@@ -117,16 +122,26 @@ final class PerformanceViewController: BaseTableController, PerformanceToolkitDe
 
     private func setupTableView() {
         tableView.register(
-            MenuSwitchTableViewCell.self,
-            forCellReuseIdentifier: MenuSwitchTableViewCell.identifier
+            DebugSwiftFeatureCardCell.self,
+            forCellReuseIdentifier: DebugSwiftFeatureCardCell.identifier
         )
         tableView.register(
             SparklineMetricCell.self,
             forCellReuseIdentifier: SparklineMetricCell.identifier
         )
-        tableView.backgroundColor = UIColor.black
-        tableView.showsVerticalScrollIndicator = false
-        view.backgroundColor = UIColor.black
+        tableView.register(
+            PerformanceValueCardCell.self,
+            forCellReuseIdentifier: PerformanceValueCardCell.identifier
+        )
+        tableView.register(
+            OpenFileDescriptorCell.self,
+            forCellReuseIdentifier: OpenFileDescriptorCell.identifier
+        )
+        DebugSwiftTheme.apply(to: tableView)
+        tableView.separatorStyle = .none
+        tableView.estimatedRowHeight = 88
+        tableView.estimatedSectionHeaderHeight = 44
+        view.backgroundColor = DebugSwiftTheme.Colors.canvas
     }
 
     // MARK: - UITableViewDataSource
@@ -137,110 +152,61 @@ final class PerformanceViewController: BaseTableController, PerformanceToolkitDe
 
     override func tableView(_: UITableView, numberOfRowsInSection section: Int) -> Int {
         switch Section(rawValue: section)! {
-        case .widget:
-            return 1
-        case .cpu:
-            return 1
-        case .memory:
+        case .liveMetrics:
             return 2
-
-        case .leaks:
-            if DebugSwift.App.shared.disableMethods.contains(.leaksDetector) { return 0 }
-            return 2
-        case .superCall:
-            if DebugSwift.App.shared.disableMethods.contains(.superCallDetector) { return 0 }
-            return 1
-        case .diskToggle:
-            return 1
-        case .diskMetrics:
-            return isDiskMonitoringEnabled ? 1 : 0
-        case .diskUsage:
-            return diskAnalyzer.usageInfo != nil ? 7 : 0
-        case .openFiles:
-            return isDiskMonitoringEnabled ? ioMonitor.openFiles.count : 0
-        case .batteryToggle:
-            return 1
-        case .batteryStatus:
-            return isBatteryMonitoringEnabled && batteryMonitor.isAvailable ? 3 : 0
-        case .batteryHistory:
-            return isBatteryMonitoringEnabled ? 1 : 0
         case .frameDrops:
             // 0: toggle · 1: live FPS sparkline · 2: "View Timeline" disclosure
             return isFrameDropMonitoringEnabled ? 3 : 1
+        case .display:
+            return 1
+        case .battery:
+            return 1 + batteryStatusRowCount + (isBatteryMonitoringEnabled ? 1 : 0)
+        case .diskActivity:
+            return 1 + (isDiskMonitoringEnabled ? 1 : 0)
+        case .diskUsage:
+            return diskAnalyzer.usageInfo != nil ? 7 : 0
+        case .openFiles:
+            guard isDiskMonitoringEnabled else { return 0 }
+            return isOpenFilesExpanded ? 1 + ioMonitor.openFiles.count : 1
+        case .diagnostics:
+            return diagnosticItems.count
         case .hangDetection:
             // 0: toggle · 1: "View Hangs" disclosure
             return isHangDetectionEnabled ? 2 : 1
         case .backtrace:
             // 0: "Capture Now" action · 1: "View Captures" disclosure
             return 2
+        case .memoryPressure:
+            return 1
         }
     }
 
     override func tableView(_: UITableView, titleForHeaderInSection section: Int) -> String? {
         switch Section(rawValue: section)! {
-        case .widget: return nil
-        case .cpu: return nil
-        case .memory: return nil
-        case .leaks:
-            if DebugSwift.App.shared.disableMethods.contains(.leaksDetector) { return nil }
-            return "Leaks & Threads"
-        case .superCall:
-            if DebugSwift.App.shared.disableMethods.contains(.superCallDetector) { return nil }
-            return "Super Call Checker"
-        case .diskToggle: return "Disk I/O"
-        case .diskMetrics: return nil
-        case .diskUsage: return diskAnalyzer.usageInfo != nil ? "Disk Usage" : nil
-        case .openFiles: return isDiskMonitoringEnabled ? "Open Files (\(ioMonitor.openFiles.count))" : nil
-        case .batteryToggle: return "Battery"
-        case .batteryStatus: return nil
-        case .batteryHistory: return isBatteryMonitoringEnabled ? "History" : nil
-        case .frameDrops: return "Frame Drops / FPS"
+        case .liveMetrics: return "Live Metrics"
+        case .display: return "Display"
+        case .frameDrops: return "Frame Drops & FPS"
+        case .battery: return "Battery"
+        case .diskActivity: return "Disk Activity"
+        case .diskUsage: return diskAnalyzer.usageInfo != nil ? "Storage" : nil
+        case .openFiles: return nil
+        case .diagnostics: return diagnosticItems.isEmpty ? nil : "Code Diagnostics"
         case .hangDetection: return "Hang Detection"
         case .backtrace: return "Backtrace Capture"
-        }
-    }
-
-    override func tableView(_: UITableView, titleForFooterInSection section: Int) -> String? {
-        switch Section(rawValue: section)! {
-        case .frameDrops:
-            return isFrameDropMonitoringEnabled
-                ? "Recording frame drops below \(Int(FrameDropAdapter.shared.timeline.dropThreshold)) fps. Tap View Timeline to inspect events."
-                : "Enable to record frames below \(Int(FrameDropAdapter.shared.timeline.dropThreshold)) fps and inspect them in a timeline."
-        case .hangDetection:
-            return isHangDetectionEnabled
-                ? "Fires when the main thread stalls ≥ 0.25s. Tap View Hangs to inspect events."
-                : "Enable to detect main-thread hangs (ANR) and capture their backtraces."
-        default:
-            return nil
+        case .memoryPressure: return "Memory Pressure"
         }
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         switch Section(rawValue: indexPath.section)! {
-        case .widget:
+        case .liveMetrics:
+            switch indexPath.row {
+            case 0: return cpuCell(at: indexPath.row)
+            case 1: return memoryCell(at: indexPath.row)
+            default: return UITableViewCell()
+            }
+        case .display:
             return widgetToggleCell()
-        case .cpu:
-            return cpuCell(at: indexPath.row)
-        case .memory:
-            return memoryCell(at: indexPath.row)
-        case .leaks:
-            return leaksCell(at: indexPath.row)
-        case .superCall:
-            return superCallCell()
-        case .diskToggle:
-            return diskToggleCell()
-        case .diskMetrics:
-            return diskMetricsCell(at: indexPath.row)
-        case .diskUsage:
-            return diskUsageCell(at: indexPath.row)
-        case .openFiles:
-            return openFileCell(at: indexPath.row)
-        case .batteryToggle:
-            return batteryToggleCell()
-        case .batteryStatus:
-            return batteryStatusCell(at: indexPath.row)
-        case .batteryHistory:
-            return batteryHistoryCell()
         case .frameDrops:
             switch indexPath.row {
             case 0: return frameDropToggleCell()
@@ -248,6 +214,20 @@ final class PerformanceViewController: BaseTableController, PerformanceToolkitDe
             case 2: return frameDropTimelineRowCell()
             default: return UITableViewCell()
             }
+        case .battery:
+            if indexPath.row == 0 { return batteryToggleCell() }
+            if indexPath.row <= batteryStatusRowCount {
+                return batteryStatusCell(at: indexPath.row - 1)
+            }
+            return batteryHistoryCell()
+        case .diskActivity:
+            return indexPath.row == 0 ? diskToggleCell() : diskMetricsCell(at: indexPath.row - 1)
+        case .diskUsage:
+            return diskUsageCell(at: indexPath.row)
+        case .openFiles:
+            return indexPath.row == 0 ? openFilesSummaryCell() : openFileCell(at: indexPath.row - 1)
+        case .diagnostics:
+            return diagnosticCell(at: indexPath.row)
         case .hangDetection:
             switch indexPath.row {
             case 0: return hangToggleCell()
@@ -260,12 +240,19 @@ final class PerformanceViewController: BaseTableController, PerformanceToolkitDe
             case 1: return backtraceEventsRowCell()
             default: return UITableViewCell()
             }
+        case .memoryPressure:
+            return memoryWarningCell()
         }
     }
 
     override func tableView(_: UITableView, willDisplayHeaderView view: UIView, forSection _: Int) {
         if let header = view as? UITableViewHeaderFooterView {
-            header.textLabel?.textColor = .lightGray
+            header.textLabel?.textColor = DebugSwiftTheme.Colors.secondaryText
+            header.textLabel?.font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(
+                for: .systemFont(ofSize: 14, weight: .semibold)
+            )
+            header.textLabel?.adjustsFontForContentSizeCategory = true
+            header.textLabel?.numberOfLines = 0
         }
     }
 
@@ -275,40 +262,55 @@ final class PerformanceViewController: BaseTableController, PerformanceToolkitDe
         return UITableView.automaticDimension
     }
 
-    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        let cell = tableView.cellForRow(at: indexPath)
-        let type = Identifier(rawValue: cell?.reuseIdentifier)
+    override func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
+        guard self.tableView(tableView, numberOfRowsInSection: section) > 0,
+              self.tableView(tableView, titleForHeaderInSection: section) != nil
+        else {
+            return .leastNormalMagnitude
+        }
+        return UITableView.automaticDimension
+    }
 
-        switch type {
-        case .memoryWarning:
-            handleMemoryWarningTap(cell: cell)
-        case .leak:
-            if indexPath.row == 0 {
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        switch Section(rawValue: indexPath.section)! {
+        case .memoryPressure:
+            handleMemoryWarningTap(cell: tableView.cellForRow(at: indexPath))
+        case .openFiles where indexPath.row == 0:
+            isOpenFilesExpanded.toggle()
+            tableView.reloadSections(
+                IndexSet(integer: Section.openFiles.rawValue),
+                with: .automatic
+            )
+        case .diagnostics:
+            guard diagnosticItems.indices.contains(indexPath.row) else { return }
+            switch diagnosticItems[indexPath.row] {
+            case .leaks:
                 let viewModel = LeaksViewModel()
                 let controller = ResourcesGenericController(viewModel: viewModel)
                 navigationController?.pushViewController(controller, animated: true)
-            } else if indexPath.row == 1 {
+            case .threadChecker:
                 let threadCheckerController = PerformanceThreadCheckerViewController()
                 navigationController?.pushViewController(threadCheckerController, animated: true)
+            case .superCall:
+                let viewModel = SuperCallViolationsViewModel()
+                let controller = ResourcesGenericController(viewModel: viewModel)
+                viewModel.onShowDetail = { [weak controller] violation in
+                    let detailController = SuperCallViolationDetailViewController(violation: violation)
+                    controller?.navigationController?.pushViewController(detailController, animated: true)
+                }
+                navigationController?.pushViewController(controller, animated: true)
             }
-        case .superCall:
-            let viewModel = SuperCallViolationsViewModel()
-            let controller = ResourcesGenericController(viewModel: viewModel)
-            navigationController?.pushViewController(controller, animated: true)
-        case .frameDropTimeline:
+        case .frameDrops where indexPath.row == 2:
             let controller = FrameDropTimelineViewController()
             navigationController?.pushViewController(controller, animated: true)
-        case .hangEvents:
+        case .hangDetection where indexPath.row == 1:
             let controller = HangEventsViewController()
             navigationController?.pushViewController(controller, animated: true)
         case .backtrace:
-            // "Capture Now" is row 0 (handled by cell tap action, not nav);
-            // "View Captures" is row 1 → push list controller.
             if indexPath.row == 1 {
                 let controller = BacktraceEventsViewController()
                 navigationController?.pushViewController(controller, animated: true)
             } else {
-                // Capture Now — perform immediate capture and refresh
                 _ = DebugSwift.Performance.Backtrace.capture(label: "Manual Capture")
                 tableView.reloadSections(
                     IndexSet(integer: Section.backtrace.rawValue),
@@ -320,17 +322,75 @@ final class PerformanceViewController: BaseTableController, PerformanceToolkitDe
         }
     }
 
-    // MARK: - Cells: Widget
+    // MARK: - Card Cells
+
+    private func featureCardCell(
+        title: String,
+        subtitle: String,
+        symbolName: String,
+        symbolColor: UIColor,
+        isOn: Bool? = nil,
+        switchTag: Int? = nil,
+        accessibilityIdentifier: String,
+        accessibilityHint: String? = nil
+    ) -> DebugSwiftFeatureCardCell {
+        let cell = tableView.dequeueReusableCell(
+            withIdentifier: DebugSwiftFeatureCardCell.identifier
+        ) as? DebugSwiftFeatureCardCell ?? DebugSwiftFeatureCardCell(
+            style: .default,
+            reuseIdentifier: DebugSwiftFeatureCardCell.identifier
+        )
+        cell.configure(
+            title: title,
+            subtitle: subtitle,
+            symbolName: symbolName,
+            symbolColor: symbolColor,
+            isOn: isOn,
+            accessibilityIdentifier: accessibilityIdentifier,
+            accessibilityHint: accessibilityHint
+        )
+        cell.valueSwitch.tag = switchTag ?? -1
+        cell.delegate = switchTag == nil ? nil : self
+        return cell
+    }
+
+    private func valueCardCell(
+        title: String,
+        value: String,
+        symbolName: String,
+        tintColor: UIColor,
+        valueColor: UIColor = DebugSwiftTheme.Colors.secondaryText,
+        accessibilityIdentifier: String
+    ) -> PerformanceValueCardCell {
+        let cell = tableView.dequeueReusableCell(
+            withIdentifier: PerformanceValueCardCell.identifier
+        ) as? PerformanceValueCardCell ?? PerformanceValueCardCell(
+            style: .default,
+            reuseIdentifier: PerformanceValueCardCell.identifier
+        )
+        cell.configure(
+            title: title,
+            value: value,
+            symbolName: symbolName,
+            tintColor: tintColor,
+            valueColor: valueColor,
+            accessibilityIdentifier: accessibilityIdentifier
+        )
+        return cell
+    }
+
+    // MARK: - Cells: Display
 
     private func widgetToggleCell() -> UITableViewCell {
-        let cell = tableView.dequeueReusableCell(
-            withIdentifier: MenuSwitchTableViewCell.identifier
-        ) as? MenuSwitchTableViewCell ?? .init()
-        cell.titleLabel.text = "Show Floating HUD"
-        cell.valueSwitch.isOn = performanceToolkit.isWidgetShown
-        cell.valueSwitch.tag = 0
-        cell.delegate = self
-        return cell
+        featureCardCell(
+            title: "Show Floating HUD",
+            subtitle: "Keep live CPU and memory metrics visible.",
+            symbolName: "speedometer",
+            symbolColor: .systemPurple,
+            isOn: performanceToolkit.isWidgetShown,
+            switchTag: 0,
+            accessibilityIdentifier: "DebugSwift.performance.toggle.hud"
+        )
     }
 
     // MARK: - Cells: CPU
@@ -351,107 +411,95 @@ final class PerformanceViewController: BaseTableController, PerformanceToolkitDe
 
     // MARK: - Cells: Memory
 
-    private func memoryCell(at row: Int) -> UITableViewCell {
-        switch row {
-        case 0:
-            let cell = tableView.dequeueReusableCell(withIdentifier: SparklineMetricCell.identifier) as? SparklineMetricCell ?? SparklineMetricCell()
-            let memory = performanceToolkit.memory
-            let valueText: String
-            let color: UIColor
-            if let current = memory.current {
-                valueText = current >= 1024
-                    ? String(format: "%.1f GB", current / 1024)
-                    : String(format: "%.0f MB", current)
-                color = current < 200 ? .systemGreen : current < 500 ? .systemYellow : .systemRed
-            } else {
-                valueText = "Unavailable"
-                color = .systemGray
-            }
-            let peakText: String
-            if let peak = memory.peak, let minimum = memory.history.min() {
-                peakText = String(format: "Peak %.0fMB · Min %.0fMB", peak, minimum)
-            } else {
-                peakText = "Peak — · Min —"
-            }
-            cell.configure(
-                title: memory.metric.title,
-                value: valueText,
-                color: color,
-                measurements: memory.history,
-                peakText: peakText
-            )
-            return cell
-        case 1:
-            return memoryWarningCell()
-        default:
-            return UITableViewCell()
+    private func memoryCell(at _: Int) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: SparklineMetricCell.identifier) as? SparklineMetricCell ?? SparklineMetricCell()
+        let memory = performanceToolkit.memory
+        let valueText: String
+        let color: UIColor
+        if let current = memory.current {
+            valueText = current >= 1024
+                ? String(format: "%.1f GB", current / 1024)
+                : String(format: "%.0f MB", current)
+            color = current < 200 ? .systemGreen : current < 500 ? .systemYellow : .systemRed
         }
+        else {
+            valueText = "Unavailable"
+            color = .systemGray
+        }
+        let peakText: String
+        if let peak = memory.peak, let minimum = memory.history.min() {
+            peakText = String(format: "Peak %.0fMB · Min %.0fMB", peak, minimum)
+        } else {
+            peakText = "Peak — · Min —"
+        }
+        cell.configure(
+            title: memory.metric.title,
+            value: valueText,
+            color: color,
+            measurements: memory.history,
+            peakText: peakText
+        )
+        return cell
     }
 
     private func memoryWarningCell() -> UITableViewCell {
-        let cell = reuseCell(for: .memoryWarning)
-
-        if memoryWarningSimulator.isCurrentlySimulating {
-            cell.textLabel?.text = "⚠️ Simulating Memory Warning…"
-            cell.textLabel?.textColor = .systemOrange
-            cell.imageView?.tintColor = .systemOrange
-            cell.selectionStyle = .none
-        } else {
-            cell.textLabel?.text = "Simulate Memory Warning"
-            cell.textLabel?.textColor = .systemRed
-            cell.imageView?.tintColor = .systemRed
-            cell.selectionStyle = .default
-        }
-
-        // Subtle inline action: small red-tinted icon, no full-width colored block.
-        cell.textLabel?.font = .systemFont(ofSize: 15, weight: .medium)
-        let icon = UIImage(systemName: "exclamationmark.triangle")
-        cell.imageView?.image = icon?.withTintColor(
-            memoryWarningSimulator.isCurrentlySimulating ? .systemOrange : .systemRed,
-            renderingMode: .alwaysOriginal
+        let isSimulating = memoryWarningSimulator.isCurrentlySimulating
+        return featureCardCell(
+            title: isSimulating ? "Stop Memory Warning Simulation" : "Simulate Memory Warning",
+            subtitle: isSimulating
+                ? "A memory warning simulation is running."
+                : "Test how your app responds to memory pressure.",
+            symbolName: "exclamationmark.triangle.fill",
+            symbolColor: isSimulating ? .systemOrange : .systemRed,
+            accessibilityIdentifier: "DebugSwift.performance.action.memoryWarning",
+            accessibilityHint: "Opens a confirmation before changing memory pressure."
         )
-        cell.backgroundColor = .black
-        cell.contentView.backgroundColor = .clear
-
-        return cell
     }
 
     // MARK: - Cells: Leaks
 
-    private func leaksCell(at row: Int) -> UITableViewCell {
-        switch row {
-        case 0:
-            let cell = reuseCell(for: .leak)
-            cell.setup(title: "⚠️ Show Leaks", image: .named("chevron.right", default: "Action"))
-            return cell
-        case 1:
-            let cell = reuseCell(for: .leak)
-            cell.setup(title: "Thread Checker", image: .named("chevron.right", default: "Action"))
-            return cell
-        default:
-            return UITableViewCell()
+    private func diagnosticCell(at row: Int) -> UITableViewCell {
+        guard diagnosticItems.indices.contains(row) else { return UITableViewCell() }
+        switch diagnosticItems[row] {
+        case .leaks:
+            return featureCardCell(
+                title: "Show Leaks",
+                subtitle: "Inspect potential retain cycles and leaking views.",
+                symbolName: "drop.fill",
+                symbolColor: .systemPink,
+                accessibilityIdentifier: "DebugSwift.performance.action.leaks"
+            )
+        case .threadChecker:
+            return featureCardCell(
+                title: "Thread Checker",
+                subtitle: "Review thread-safety and UIKit access violations.",
+                symbolName: "waveform.path.ecg",
+                symbolColor: .systemYellow,
+                accessibilityIdentifier: "DebugSwift.performance.action.threadChecker"
+            )
+        case .superCall:
+            return featureCardCell(
+                title: "Super Call Violations",
+                subtitle: "Find overrides that omit required super calls.",
+                symbolName: "arrow.uturn.backward",
+                symbolColor: .systemIndigo,
+                accessibilityIdentifier: "DebugSwift.performance.action.superCall"
+            )
         }
-    }
-
-    // MARK: - Cells: Super Call Checker
-
-    private func superCallCell() -> UITableViewCell {
-        let cell = reuseCell(for: .superCall)
-        cell.setup(title: "🚨 Super Call Violations", image: .named("chevron.right", default: "Action"))
-        return cell
     }
 
     // MARK: - Cells: Disk
 
     private func diskToggleCell() -> UITableViewCell {
-        let cell = tableView.dequeueReusableCell(
-            withIdentifier: MenuSwitchTableViewCell.identifier
-        ) as? MenuSwitchTableViewCell ?? .init()
-        cell.titleLabel.text = "Disk I/O Monitoring"
-        cell.valueSwitch.isOn = isDiskMonitoringEnabled
-        cell.valueSwitch.tag = 1
-        cell.delegate = self
-        return cell
+        featureCardCell(
+            title: "Disk I/O Monitoring",
+            subtitle: "Track file descriptors and disk writes.",
+            symbolName: "internaldrive.fill",
+            symbolColor: .systemCyan,
+            isOn: isDiskMonitoringEnabled,
+            switchTag: 1,
+            accessibilityIdentifier: "DebugSwift.performance.toggle.disk"
+        )
     }
 
     private func diskMetricsCell(at row: Int) -> UITableViewCell {
@@ -487,147 +535,203 @@ final class PerformanceViewController: BaseTableController, PerformanceToolkitDe
     }
 
     private func diskUsageCell(at row: Int) -> UITableViewCell {
-        let cell = UITableViewCell(style: .value1, reuseIdentifier: "DiskUsageCell")
-        cell.backgroundColor = .black
-        cell.textLabel?.textColor = .white
-        cell.detailTextLabel?.textColor = .lightGray
-        cell.selectionStyle = .none
+        guard let info = diskAnalyzer.usageInfo else { return UITableViewCell() }
 
-        guard let info = diskAnalyzer.usageInfo else { return cell }
+        let title: String
+        let value: String
+        let symbolName: String
+        let tintColor: UIColor
+        let valueColor: UIColor
 
         switch row {
         case 0:
-            cell.textLabel?.text = "Total Space"
-            cell.detailTextLabel?.text = formatBytes(info.totalSpace)
+            title = "Total Space"
+            value = formatBytes(info.totalSpace)
+            symbolName = "internaldrive"
+            tintColor = .systemBlue
+            valueColor = DebugSwiftTheme.Colors.secondaryText
         case 1:
-            cell.textLabel?.text = "Free Space"
-            cell.detailTextLabel?.text = formatBytes(info.freeSpace)
+            title = "Free Space"
+            value = formatBytes(info.freeSpace)
+            symbolName = "externaldrive"
+            tintColor = .systemGreen
+            valueColor = DebugSwiftTheme.Colors.secondaryText
         case 2:
-            cell.textLabel?.text = "Bundle Size"
-            cell.detailTextLabel?.text = formatBytes(info.bundleSize)
+            title = "Bundle Size"
+            value = formatBytes(info.bundleSize)
+            symbolName = "shippingbox"
+            tintColor = .systemPurple
+            valueColor = DebugSwiftTheme.Colors.secondaryText
         case 3:
-            cell.textLabel?.text = "Caches"
-            cell.detailTextLabel?.text = formatBytes(info.cachesSize)
+            title = "Caches"
+            value = formatBytes(info.cachesSize)
+            symbolName = "arrow.clockwise"
+            tintColor = .systemOrange
+            valueColor = DebugSwiftTheme.Colors.secondaryText
         case 4:
-            cell.textLabel?.text = "Temp"
-            cell.detailTextLabel?.text = formatBytes(info.tempSize)
+            title = "Temp"
+            value = formatBytes(info.tempSize)
+            symbolName = "clock"
+            tintColor = .systemYellow
+            valueColor = DebugSwiftTheme.Colors.secondaryText
         case 5:
-            cell.textLabel?.text = "Documents"
-            cell.detailTextLabel?.text = formatBytes(info.documentsSize)
+            title = "Documents"
+            value = formatBytes(info.documentsSize)
+            symbolName = "doc.text"
+            tintColor = .systemTeal
+            valueColor = DebugSwiftTheme.Colors.secondaryText
         case 6:
-            cell.textLabel?.text = "24h Writes (MetricKit)"
-            cell.detailTextLabel?.text = DiskWriteTracker.shared.metricKitCumulativeWrites ?? "Pending…"
-            cell.detailTextLabel?.textColor = .systemTeal
+            title = "24h Writes (MetricKit)"
+            value = DiskWriteTracker.shared.metricKitCumulativeWrites ?? "Pending…"
+            symbolName = "chart.bar.fill"
+            tintColor = .systemTeal
+            valueColor = .systemTeal
         default:
-            break
+            return UITableViewCell()
         }
-        return cell
+        return valueCardCell(
+            title: title,
+            value: value,
+            symbolName: symbolName,
+            tintColor: tintColor,
+            valueColor: valueColor,
+            accessibilityIdentifier: "DebugSwift.performance.storage.\(row)"
+        )
     }
 
     private func openFileCell(at row: Int) -> UITableViewCell {
-        let cell = UITableViewCell(style: .subtitle, reuseIdentifier: "OpenFileCell")
-        cell.backgroundColor = .black
-        cell.selectionStyle = .none
+        let indexPath = IndexPath(row: row, section: Section.openFiles.rawValue)
+        let cell = tableView.dequeueReusableCell(
+            withIdentifier: OpenFileDescriptorCell.identifier,
+            for: indexPath
+        ) as! OpenFileDescriptorCell
+        guard ioMonitor.openFiles.indices.contains(row) else { return cell }
+        cell.configure(with: ioMonitor.openFiles[row])
+        return cell
+    }
 
-        guard row < ioMonitor.openFiles.count else { return cell }
-        let file = ioMonitor.openFiles[row]
-
-        cell.textLabel?.text = "fd \(file.descriptor) [\(file.fileType.rawValue)]"
-        cell.textLabel?.font = .monospacedSystemFont(ofSize: 12, weight: .medium)
-        cell.textLabel?.textColor = fileTypeColor(file.fileType)
-
-        cell.detailTextLabel?.text = file.path
-        cell.detailTextLabel?.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
-        cell.detailTextLabel?.textColor = .gray
-        cell.detailTextLabel?.lineBreakMode = .byTruncatingMiddle
-
+    private func openFilesSummaryCell() -> UITableViewCell {
+        let indexPath = IndexPath(row: 0, section: Section.openFiles.rawValue)
+        let cell = tableView.dequeueReusableCell(
+            withIdentifier: PerformanceValueCardCell.identifier,
+            for: indexPath
+        ) as! PerformanceValueCardCell
+        cell.configure(
+            title: "Open Files",
+            value: "\(ioMonitor.openFiles.count)",
+            symbolName: "doc.on.doc",
+            tintColor: .systemCyan,
+            accessibilityIdentifier: "DebugSwift.performance.openFiles.summary",
+            disclosureSymbolName: isOpenFilesExpanded ? "chevron.up" : "chevron.down",
+            accessibilityHint: isOpenFilesExpanded
+                ? "Collapse the open file descriptors."
+                : "Expand to show open file descriptors."
+        )
         return cell
     }
 
     // MARK: - Cells: Battery
 
     private func batteryToggleCell() -> UITableViewCell {
-        let cell = tableView.dequeueReusableCell(
-            withIdentifier: MenuSwitchTableViewCell.identifier
-        ) as? MenuSwitchTableViewCell ?? .init()
-        cell.titleLabel.text = "Battery Monitoring"
-        cell.valueSwitch.isOn = isBatteryMonitoringEnabled
-        cell.valueSwitch.tag = 2
-        cell.delegate = self
-        return cell
+        featureCardCell(
+            title: "Battery Monitoring",
+            subtitle: "Collect battery level, state, and energy impact.",
+            symbolName: "battery.100",
+            symbolColor: .systemGreen,
+            isOn: isBatteryMonitoringEnabled,
+            switchTag: 2,
+            accessibilityIdentifier: "DebugSwift.performance.toggle.battery"
+        )
     }
 
     // MARK: - Cells: Hang
 
     private func hangToggleCell() -> UITableViewCell {
-        let cell = tableView.dequeueReusableCell(
-            withIdentifier: MenuSwitchTableViewCell.identifier
-        ) as? MenuSwitchTableViewCell ?? .init()
-        cell.titleLabel.text = "Hang Detection"
-        cell.valueSwitch.isOn = isHangDetectionEnabled
-        cell.valueSwitch.tag = 4
-        cell.delegate = self
-        return cell
+        featureCardCell(
+            title: "Hang Detection",
+            subtitle: isHangDetectionEnabled
+                ? "Recording main-thread stalls over 0.25 seconds."
+                : "Find main-thread hangs and capture their backtraces.",
+            symbolName: "hourglass",
+            symbolColor: .systemOrange,
+            isOn: isHangDetectionEnabled,
+            switchTag: 4,
+            accessibilityIdentifier: "DebugSwift.performance.toggle.hangDetection"
+        )
     }
 
     private func hangEventsRowCell() -> UITableViewCell {
-        let cell = reuseCell(for: .hangEvents)
         let events = HangDetectorRunner.shared.events
-        cell.setup(
+        return featureCardCell(
             title: "View Hangs",
-            description: events.isEmpty ? "No hangs yet" : "\(events.count) hang\(events.count == 1 ? "" : "s")"
+            subtitle: events.isEmpty ? "No hangs captured yet." : "\(events.count) captured hang\(events.count == 1 ? "" : "s").",
+            symbolName: "waveform.path",
+            symbolColor: .systemOrange,
+            accessibilityIdentifier: "DebugSwift.performance.action.hangs"
         )
-        return cell
     }
 
     // MARK: - Cells: Backtrace
 
     private func backtraceCaptureCell() -> UITableViewCell {
-        let cell = reuseCell(for: .backtrace)
-        cell.setup(title: "Capture Now", description: "Tap to capture the current call stack")
-        return cell
+        featureCardCell(
+            title: "Capture Now",
+            subtitle: "Save the current call stack for inspection.",
+            symbolName: "camera.metering.center.weighted",
+            symbolColor: .systemBlue,
+            accessibilityIdentifier: "DebugSwift.performance.action.captureBacktrace"
+        )
     }
 
     private func backtraceEventsRowCell() -> UITableViewCell {
-        let cell = reuseCell(for: .backtrace)
         let count = BacktraceManager.shared.backtraces.count
-        cell.setup(
+        return featureCardCell(
             title: "View Captures",
-            description: count == 0 ? "No backtraces yet" : "\(count) capture\(count == 1 ? "" : "s")"
+            subtitle: count == 0 ? "No backtraces captured yet." : "\(count) saved capture\(count == 1 ? "" : "s").",
+            symbolName: "list.bullet.rectangle",
+            symbolColor: .systemPurple,
+            accessibilityIdentifier: "DebugSwift.performance.action.viewBacktraces"
         )
-        return cell
     }
 
     private func batteryStatusCell(at row: Int) -> UITableViewCell {
-        let cell = UITableViewCell(style: .value1, reuseIdentifier: "BatteryStatusCell")
-        cell.backgroundColor = .black
-        cell.textLabel?.textColor = .white
-        cell.selectionStyle = .none
-
         // Use latest snapshot if available, fall back to live values
         let latestSnapshot = batteryMonitor.snapshots.last
 
         switch row {
         case 0:
             let level = latestSnapshot?.level ?? batteryMonitor.currentLevel
-            cell.textLabel?.text = "Battery Level"
-            cell.detailTextLabel?.text = level >= 0 ? "\(Int(level * 100))%" : "N/A"
-            cell.detailTextLabel?.textColor = batteryLevelColor(level)
+            let value = level >= 0 ? "\(Int(level * 100))%" : "N/A"
+            return valueCardCell(
+                title: "Battery Level",
+                value: value,
+                symbolName: "battery.100",
+                tintColor: batteryLevelColor(level),
+                valueColor: batteryLevelColor(level),
+                accessibilityIdentifier: "DebugSwift.performance.battery.level"
+            )
         case 1:
             let state = latestSnapshot?.state ?? batteryMonitor.currentState
-            cell.textLabel?.text = "State"
-            cell.detailTextLabel?.text = state.displayName
-            cell.detailTextLabel?.textColor = .lightGray
+            return valueCardCell(
+                title: "State",
+                value: state.displayName,
+                symbolName: "bolt.fill",
+                tintColor: .systemYellow,
+                accessibilityIdentifier: "DebugSwift.performance.battery.state"
+            )
         case 2:
             let impact = batteryMonitor.currentImpact
-            cell.textLabel?.text = "Energy Impact"
-            cell.detailTextLabel?.text = impact?.level.label ?? "Unknown"
-            cell.detailTextLabel?.textColor = impact?.level.color ?? .lightGray
+            return valueCardCell(
+                title: "Energy Impact",
+                value: impact?.level.label ?? "Unknown",
+                symbolName: "bolt.fill",
+                tintColor: impact?.level.color ?? DebugSwiftTheme.Colors.secondaryText,
+                valueColor: impact?.level.color ?? DebugSwiftTheme.Colors.secondaryText,
+                accessibilityIdentifier: "DebugSwift.performance.battery.energyImpact"
+            )
         default:
-            break
+            return UITableViewCell()
         }
-
-        return cell
     }
 
     private func batteryHistoryCell() -> UITableViewCell {
@@ -666,14 +770,17 @@ final class PerformanceViewController: BaseTableController, PerformanceToolkitDe
     // MARK: - Cells: Frame Drops
 
     private func frameDropToggleCell() -> UITableViewCell {
-        let cell = tableView.dequeueReusableCell(
-            withIdentifier: MenuSwitchTableViewCell.identifier
-        ) as? MenuSwitchTableViewCell ?? .init()
-        cell.titleLabel.text = "Frame Drop Recording"
-        cell.valueSwitch.isOn = isFrameDropMonitoringEnabled
-        cell.valueSwitch.tag = 3
-        cell.delegate = self
-        return cell
+        featureCardCell(
+            title: "Frame Drop Recording",
+            subtitle: isFrameDropMonitoringEnabled
+                ? "Recording FPS below \(Int(FrameDropAdapter.shared.timeline.dropThreshold)). Open the timeline to review."
+                : "Records FPS below \(Int(FrameDropAdapter.shared.timeline.dropThreshold)) for timeline review.",
+            symbolName: "film",
+            symbolColor: .systemOrange,
+            isOn: isFrameDropMonitoringEnabled,
+            switchTag: 3,
+            accessibilityIdentifier: "DebugSwift.performance.toggle.frameDrops"
+        )
     }
 
     private func frameDropSparklineCell() -> UITableViewCell {
@@ -703,16 +810,17 @@ final class PerformanceViewController: BaseTableController, PerformanceToolkitDe
     }
 
     private func frameDropTimelineRowCell() -> UITableViewCell {
-        let cell = reuseCell(for: .frameDropTimeline)
         let events = FrameDropAdapter.shared.timeline.events
-        cell.setup(
+        return featureCardCell(
             title: "View Timeline",
-            description: events.isEmpty ? "No drops yet" : "\(events.count) drops"
+            subtitle: events.isEmpty ? "No frame drops captured yet." : "\(events.count) frame drop\(events.count == 1 ? "" : "s") captured.",
+            symbolName: "chart.bar.fill",
+            symbolColor: .systemBlue,
+            accessibilityIdentifier: "DebugSwift.performance.action.frameDropTimeline"
         )
-        return cell
     }
 
-    // MARK: - Helpers
+    // MARK: - Battery Formatting
 
     private func batteryLevelColor(_ level: Float) -> UIColor {
         switch level {
@@ -722,16 +830,7 @@ final class PerformanceViewController: BaseTableController, PerformanceToolkitDe
         }
     }
 
-    private func reuseCell(for reuseIdentifier: Identifier = .value) -> UITableViewCell {
-        let cell = tableView.dequeueReusableCell(withIdentifier: reuseIdentifier.rawValue) ?? UITableViewCell(style: .value1, reuseIdentifier: reuseIdentifier.rawValue)
-        cell.selectionStyle = .none
-        cell.backgroundColor = UIColor.black
-        cell.textLabel?.textColor = UIColor.white
-        cell.detailTextLabel?.textColor = UIColor.white
-        return cell
-    }
-
-    // MARK: - Helpers
+    // MARK: - Storage Formatting
 
     private func formattedRate(_ bytesPerSecond: Double) -> String {
         let kb = bytesPerSecond / 1024
@@ -745,14 +844,6 @@ final class PerformanceViewController: BaseTableController, PerformanceToolkitDe
 
     private func formatBytes(_ bytes: Int64) -> String {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
-    }
-
-    private func fileTypeColor(_ type: OpenFileDescriptor.FileType) -> UIColor {
-        switch type {
-        case .readOnly: return .systemGreen
-        case .writeOnly: return .systemRed
-        case .readWrite: return .systemYellow
-        }
     }
 
     // MARK: - Memory Warning Handling
@@ -802,10 +893,10 @@ final class PerformanceViewController: BaseTableController, PerformanceToolkitDe
     }
 }
 
-// MARK: - MenuSwitchTableViewCellDelegate
+// MARK: - DebugSwiftFeatureCardCellDelegate
 
-extension PerformanceViewController: MenuSwitchTableViewCellDelegate {
-    func menuSwitchTableViewCell(_ cell: MenuSwitchTableViewCell, didSetOn isOn: Bool) {
+extension PerformanceViewController: DebugSwiftFeatureCardCellDelegate {
+    func debugSwiftFeatureCardCell(_ cell: DebugSwiftFeatureCardCell, didSetOn isOn: Bool) {
         switch cell.valueSwitch.tag {
         case 0: performanceToolkit.isWidgetShown = isOn
         case 1: isDiskMonitoringEnabled = isOn

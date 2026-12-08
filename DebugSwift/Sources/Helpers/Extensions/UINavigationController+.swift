@@ -10,23 +10,14 @@ import UIKit
 
 extension UINavigationController {
     func setBackgroundColor(color: UIColor = UIColor.black) {
-        let appearance = UINavigationBarAppearance()
-        appearance.configureWithTransparentBackground()
-        appearance.backgroundColor = color
-        navigationBar.standardAppearance = appearance
-        navigationBar.scrollEdgeAppearance = appearance
-        navigationBar.compactAppearance = appearance
+        DebugSwiftTheme.apply(to: navigationBar, backgroundColor: color)
     }
 }
 
 extension UITabBar {
     func setBackgroundColor(color: UIColor = UIColor.black) {
-        let appearance = UITabBarAppearance()
-        appearance.configureWithTransparentBackground()
-        appearance.backgroundColor = color
-        standardAppearance = appearance
-        if #available(iOS 15.0, *) {
-            scrollEdgeAppearance = appearance
-        }
+        DebugSwiftTheme.apply(to: self, backgroundColor: color)
+        backgroundColor = color
+        barTintColor = color
     }
 }

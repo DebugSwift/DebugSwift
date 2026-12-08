@@ -86,18 +86,29 @@ final class CrashDetailViewModel: NSObject {
     var contexts: [UserInfo.Info] {
         var infos = [UserInfo.Info]()
         if data.context.uiImage != nil {
-            infos.append(.init(title: "Snapshot", detail: ""))
+            infos.append(.init(title: "Snapshot", detail: "Screenshot captured with this crash."))
         }
 
         if !data.context.consoleOutput.isEmpty {
-            infos.append(.init(title: "Logs", detail: ""))
+            infos.append(.init(
+                title: "Prints / NSLog",
+                detail: lineCountDescription(for: data.context.consoleOutput)
+            ))
         }
 
         if !data.context.errorOutput.isEmpty {
-            infos.append(.init(title: "Error Log", detail: ""))
+            infos.append(.init(
+                title: "Error Log",
+                detail: lineCountDescription(for: data.context.errorOutput)
+            ))
         }
 
         return infos
+    }
+
+    private func lineCountDescription(for text: String) -> String {
+        let count = text.split(whereSeparator: \.isNewline).count
+        return count == 1 ? "1 line captured" : "\(count) lines captured"
     }
 
     func dataSourceForItem(_ indexPath: IndexPath) -> UserInfo.Info? {

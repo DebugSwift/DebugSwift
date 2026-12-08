@@ -18,7 +18,8 @@ final class MenuSwitchTableViewCell: UITableViewCell {
 
     lazy var titleLabel: UILabel = {
         let label = UILabel()
-        label.textColor = UIColor.white
+        DebugSwiftTheme.apply(to: label, textStyle: .body)
+        label.numberOfLines = 0
         label.translatesAutoresizingMaskIntoConstraints = false
         return label
     }()
@@ -28,7 +29,7 @@ final class MenuSwitchTableViewCell: UITableViewCell {
         switchControl.translatesAutoresizingMaskIntoConstraints = false
         switchControl.addTarget(self, action: #selector(switchValueChanged(_:)), for: .valueChanged)
         switchControl.overrideUserInterfaceStyle = .dark
-        switchControl.thumbTintColor = .white
+        switchControl.thumbTintColor = DebugSwiftTheme.Colors.primaryText
 
         return switchControl
     }()
@@ -39,6 +40,12 @@ final class MenuSwitchTableViewCell: UITableViewCell {
         setupViews()
     }
 
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        valueSwitch.accessibilityLabel = titleLabel.text
+        valueSwitch.accessibilityValue = valueSwitch.isOn ? "On" : "Off"
+    }
+
     required init?(coder aDecoder: NSCoder) {
         super.init(coder: aDecoder)
         setupViews()
@@ -47,20 +54,28 @@ final class MenuSwitchTableViewCell: UITableViewCell {
     func setupViews() {
         contentView.addSubview(titleLabel)
         contentView.addSubview(valueSwitch)
-        contentView.backgroundColor = UIColor.black
-        backgroundColor = UIColor.black
+        contentView.backgroundColor = DebugSwiftTheme.Colors.canvas
+        backgroundColor = DebugSwiftTheme.Colors.canvas
+        titleLabel.isAccessibilityElement = false
+        valueSwitch.accessibilityLabel = titleLabel.text
+        valueSwitch.accessibilityIdentifier = "DebugSwift.settingSwitch"
         NSLayoutConstraint.activate([
-            titleLabel.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: 16),
-            titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            titleLabel.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: valueSwitch.leadingAnchor, constant: -12),
+            titleLabel.topAnchor.constraint(greaterThanOrEqualTo: contentView.topAnchor, constant: 12),
+            titleLabel.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -12),
+            titleLabel.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
 
             valueSwitch.trailingAnchor.constraint(
-                equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -16
+                equalTo: contentView.layoutMarginsGuide.trailingAnchor
             ),
-            valueSwitch.centerYAnchor.constraint(equalTo: centerYAnchor)
+            valueSwitch.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+            contentView.heightAnchor.constraint(greaterThanOrEqualToConstant: 56)
         ])
     }
 
     @objc func switchValueChanged(_ sender: UISwitch) {
+        sender.accessibilityValue = sender.isOn ? "On" : "Off"
         delegate?.menuSwitchTableViewCell(self, didSetOn: sender.isOn)
     }
 }

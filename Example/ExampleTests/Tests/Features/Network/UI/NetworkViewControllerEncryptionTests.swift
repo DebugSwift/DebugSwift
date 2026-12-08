@@ -75,6 +75,13 @@ final class NetworkViewControllerDetailEncryptionTests: XCTestCase {
         detailController = nil
         httpModel = nil
     }
+
+    func testDetailsScreenUsesCompactTitleAndAccessibleActionsButton() {
+        detailController.loadViewIfNeeded()
+
+        XCTAssertEqual(detailController.title, "Request Details")
+        XCTAssertEqual(detailController.navigationItem.rightBarButtonItem?.accessibilityLabel, "Request actions")
+    }
     
     // MARK: - Section Generation Tests
     
