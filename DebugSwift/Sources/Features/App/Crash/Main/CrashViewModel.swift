@@ -39,7 +39,11 @@ final class CrashViewModel: NSObject {
             type: crash.type,
             name: name(from: crash.details.name, type: crash.type),
             reason: reason(from: crash.details.name),
-            date: crash.details.date.formatted(date: .abbreviated, time: .shortened)
+            date: DateFormatter.localizedString(
+                from: crash.details.date,
+                dateStyle: .medium,
+                timeStyle: .short
+            )
         )
     }
 
