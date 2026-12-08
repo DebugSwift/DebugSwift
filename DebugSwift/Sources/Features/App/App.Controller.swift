@@ -137,7 +137,7 @@ extension AppViewController: UITableViewDataSource, UITableViewDelegate {
                 title: info.title,
                 subtitle: "\(info.infos.count) custom values to inspect.",
                 symbolName: "square.stack.3d.up.fill",
-                symbolColor: .systemCyan,
+                symbolColor: DebugSwiftTheme.Colors.cyan,
                 accessibilityIdentifier: "DebugSwift.app.customData.\(indexPath.row)"
             )
         case .customAction:
@@ -303,7 +303,7 @@ extension AppViewController {
             case .loadedLibraries: return .systemPurple
             case .pushNotifications: return .systemOrange
             case .deepLink: return .systemIndigo
-            case .eventTimeline: return .systemCyan
+            case .eventTimeline: return DebugSwiftTheme.Colors.cyan
             case .agentDebugLog: return .systemPink
             }
         }

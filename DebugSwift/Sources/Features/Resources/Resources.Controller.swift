@@ -84,7 +84,7 @@ final class ResourcesViewController: BaseController, MainFeatureType {
                 Presentation(
                     subtitle: "Browse SwiftData models and records.",
                     symbolName: "shippingbox.fill",
-                    symbolColor: .systemCyan,
+                    symbolColor: DebugSwiftTheme.Colors.cyan,
                     accessibilityKey: "swiftData"
                 )
             case .httpCookies:

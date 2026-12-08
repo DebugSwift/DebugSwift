@@ -13,6 +13,12 @@ enum DebugSwiftTheme {
         static let secondaryText = UIColor.secondaryLabel
         static let tertiaryText = UIColor.tertiaryLabel
         static let accent = UIColor.systemBlue
+        static var cyan: UIColor {
+            if #available(iOS 15.0, *) {
+                return .systemCyan
+            }
+            return .systemTeal
+        }
         static let success = UIColor.systemGreen
         static let warning = UIColor.systemOrange
         static let danger = UIColor.systemRed

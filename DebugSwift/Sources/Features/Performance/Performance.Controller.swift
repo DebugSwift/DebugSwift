@@ -495,7 +495,7 @@ final class PerformanceViewController: BaseTableController, PerformanceToolkitDe
             title: "Disk I/O Monitoring",
             subtitle: "Track file descriptors and disk writes.",
             symbolName: "internaldrive.fill",
-            symbolColor: .systemCyan,
+            symbolColor: DebugSwiftTheme.Colors.cyan,
             isOn: isDiskMonitoringEnabled,
             switchTag: 1,
             accessibilityIdentifier: "DebugSwift.performance.toggle.disk"
@@ -620,7 +620,7 @@ final class PerformanceViewController: BaseTableController, PerformanceToolkitDe
             title: "Open Files",
             value: "\(ioMonitor.openFiles.count)",
             symbolName: "doc.on.doc",
-            tintColor: .systemCyan,
+            tintColor: DebugSwiftTheme.Colors.cyan,
             accessibilityIdentifier: "DebugSwift.performance.openFiles.summary",
             disclosureSymbolName: isOpenFilesExpanded ? "chevron.up" : "chevron.down",
             accessibilityHint: isOpenFilesExpanded

@@ -342,7 +342,7 @@ extension InterfaceViewController {
             case .colorize: return DebugSwiftTheme.Colors.accent
             case .animations: return DebugSwiftTheme.Colors.warning
             case .touches: return DebugSwiftTheme.Colors.success
-            case .grid: return .systemCyan
+            case .grid: return DebugSwiftTheme.Colors.cyan
             case .darkMode: return .systemIndigo
             case .measurement: return .systemYellow
             case .swiftUIRenderSettings: return .systemPurple
