@@ -119,15 +119,12 @@ public class DebugSwift {
 
         let tabBar = UITabBarController()
         tabBar.viewControllers = (controllers as [UIViewController] + custom).map {
-            $0.navigationItem.largeTitleDisplayMode = .always
+            $0.navigationItem.largeTitleDisplayMode = .never
             let nav = UINavigationController(rootViewController: $0)
-            nav.navigationBar.prefersLargeTitles = true
+            nav.navigationBar.prefersLargeTitles = false
             return nav
         }
-        tabBar.tabBar.tintColor = .white
-        tabBar.tabBar.unselectedItemTintColor = .gray
-        tabBar.tabBar.setBackgroundColor(color: .black)
-        tabBar.tabBar.addTopBorderWithColor(color: .gray, thickness: 0.3)
+        DebugSwiftTheme.apply(to: tabBar.tabBar)
         tabBar.overrideUserInterfaceStyle = .dark
         tabBar.view.backgroundColor = .black
 

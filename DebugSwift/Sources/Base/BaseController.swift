@@ -24,9 +24,18 @@ class BaseController: UIViewController {
         fatalError("init(coder:) has not been implemented")
     }
 
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = DebugSwiftTheme.Colors.canvas
+    }
+
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
 
-        navigationController?.navigationBar.prefersLargeTitles = true
+        navigationItem.largeTitleDisplayMode = .never
+        navigationController?.navigationBar.prefersLargeTitles = false
+        if let navigationBar = navigationController?.navigationBar {
+            DebugSwiftTheme.apply(to: navigationBar)
+        }
     }
 }

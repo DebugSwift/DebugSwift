@@ -13,29 +13,41 @@ final class NetworkTableViewCell: UITableViewCell {
     // MARK: - UI Components
     private let methodLabel: UILabel = {
         let label = UILabel()
-        label.font = UIFont.systemFont(ofSize: 12, weight: .bold)
-        label.textColor = .white
+        label.font = UIFontMetrics(forTextStyle: .caption1).scaledFont(
+            for: .systemFont(ofSize: 12, weight: .bold)
+        )
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = DebugSwiftTheme.Colors.primaryText
         return label
     }()
 
     private let numberLabel: UILabel = {
         let label = UILabel()
-        label.font = UIFont.systemFont(ofSize: 12, weight: .medium)
+        label.font = UIFontMetrics(forTextStyle: .caption1).scaledFont(
+            for: .systemFont(ofSize: 12, weight: .medium)
+        )
+        label.adjustsFontForContentSizeCategory = true
         label.textAlignment = .right
         return label
     }()
 
     private let statusCodeLabel: UILabel = {
         let label = UILabel()
-        label.font = UIFont.systemFont(ofSize: 14, weight: .bold)
+        label.font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(
+            for: .systemFont(ofSize: 14, weight: .bold)
+        )
+        label.adjustsFontForContentSizeCategory = true
         label.textAlignment = .right
         return label
     }()
 
     private let descriptionLabel: UILabel = {
         let label = UILabel()
-        label.font = UIFont.systemFont(ofSize: 14, weight: .regular)
-        label.textColor = .lightGray
+        label.font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(
+            for: .systemFont(ofSize: 14, weight: .regular)
+        )
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = DebugSwiftTheme.Colors.secondaryText
         label.numberOfLines = 0
         label.setContentCompressionResistancePriority(.required, for: .vertical)
         label.setContentHuggingPriority(.defaultLow, for: .vertical)
@@ -44,8 +56,11 @@ final class NetworkTableViewCell: UITableViewCell {
 
     private let timestampLabel: UILabel = {
         let label = UILabel()
-        label.font = UIFont.systemFont(ofSize: 10, weight: .regular)
-        label.textColor = .darkGray
+        label.font = UIFontMetrics(forTextStyle: .caption2).scaledFont(
+            for: .systemFont(ofSize: 10, weight: .regular)
+        )
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = DebugSwiftTheme.Colors.tertiaryText
         return label
     }()
     
@@ -58,21 +73,30 @@ final class NetworkTableViewCell: UITableViewCell {
     
     private let sizeLabel: UILabel = {
         let label = UILabel()
-        label.font = UIFont.systemFont(ofSize: 10, weight: .medium)
+        label.font = UIFontMetrics(forTextStyle: .caption2).scaledFont(
+            for: .systemFont(ofSize: 10, weight: .medium)
+        )
+        label.adjustsFontForContentSizeCategory = true
         label.textColor = .systemBlue
         return label
     }()
     
     private let durationLabel: UILabel = {
         let label = UILabel()
-        label.font = UIFont.systemFont(ofSize: 10, weight: .medium)
+        label.font = UIFontMetrics(forTextStyle: .caption2).scaledFont(
+            for: .systemFont(ofSize: 10, weight: .medium)
+        )
+        label.adjustsFontForContentSizeCategory = true
         label.textColor = .systemOrange
         return label
     }()
     
     private let contentTypeIndicator: UILabel = {
         let label = UILabel()
-        label.font = UIFont.systemFont(ofSize: 9, weight: .medium)
+        label.font = UIFontMetrics(forTextStyle: .caption2).scaledFont(
+            for: .systemFont(ofSize: 9, weight: .medium)
+        )
+        label.adjustsFontForContentSizeCategory = true
         label.textColor = .systemPurple
         label.layer.cornerRadius = 8
         label.layer.masksToBounds = true
@@ -114,6 +138,18 @@ final class NetworkTableViewCell: UITableViewCell {
         
         // Error state
         errorIndicator.isHidden = model.isSuccess
+
+        accessibilityLabel = [
+            model.method ?? "Request",
+            model.statusCode.map { "Status \($0)" },
+            descriptionLabel.text,
+            sizeLabel.text.map { "Size \($0)" },
+            durationLabel.text.map { "Duration \($0)" },
+            timestampLabel.text
+        ]
+        .compactMap { $0 }
+        .joined(separator: ", ")
+        accessibilityTraits = .button
     }
     
     private func formatURL(_ urlString: String?) -> String {
@@ -253,12 +289,10 @@ final class NetworkTableViewCell: UITableViewCell {
             $0.translatesAutoresizingMaskIntoConstraints = false
         }
 
-        contentView.backgroundColor = UIColor.black
-        backgroundColor = UIColor.black
-        let selectedView = UIView()
-        selectedView.backgroundColor = .clear
-        selectedBackgroundView = selectedView
-        selectionStyle = .default
+        contentView.backgroundColor = DebugSwiftTheme.Colors.canvas
+        backgroundColor = DebugSwiftTheme.Colors.canvas
+        selectionStyle = .none
+        accessibilityIdentifier = "DebugSwift.networkRequest"
     }
 
     private func setupConstraints() {

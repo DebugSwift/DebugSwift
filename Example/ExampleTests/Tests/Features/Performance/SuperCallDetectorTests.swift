@@ -163,6 +163,52 @@ final class SuperCallDetectorTests: XCTestCase {
         XCTAssertEqual(v.message, "MyVC does not call super.viewDidLoad() — revealed by viewWillAppear()")
     }
 
+    func testTappingFilteredViolationOpensTheMatchingDetail() {
+        SuperCallDetector.shared.reportViolation(
+            SuperCallViolation(className: "FirstViewController", methodName: "viewDidLoad", revealedBy: "viewWillAppear")
+        )
+        SuperCallDetector.shared.reportViolation(
+            SuperCallViolation(className: "CheckoutViewController", methodName: "viewWillAppear", revealedBy: "viewDidAppear")
+        )
+
+        let viewModel = SuperCallViolationsViewModel()
+        var selectedViolation: SuperCallViolation?
+        viewModel.onShowDetail = { selectedViolation = $0 }
+        viewModel.isSearchActivated = true
+        viewModel.filterContentForSearchText("Checkout")
+
+        XCTAssertTrue(viewModel.isCustomActionEnable)
+        XCTAssertEqual(viewModel.numberOfItems(), 1)
+
+        viewModel.didTapItem(index: 0)
+
+        XCTAssertEqual(selectedViolation?.className, "CheckoutViewController")
+        XCTAssertEqual(selectedViolation?.methodName, "viewWillAppear")
+    }
+
+    @MainActor
+    func testViolationDetailsShowValuesAndSuggestedSuperclassCall() {
+        let violation = SuperCallViolation(
+            className: "CheckoutViewController",
+            methodName: "viewWillAppear",
+            revealedBy: "viewDidAppear"
+        )
+        let controller = SuperCallViolationDetailViewController(violation: violation)
+        controller.loadViewIfNeeded()
+
+        let summaryCell = controller.tableView(
+            controller.tableView,
+            cellForRowAt: IndexPath(row: 0, section: 0)
+        )
+        let fixCell = controller.tableView(
+            controller.tableView,
+            cellForRowAt: IndexPath(row: 0, section: 3)
+        )
+
+        XCTAssertEqual(summaryCell.detailTextLabel?.text, "CheckoutViewController.viewWillAppear()")
+        XCTAssertEqual(fixCell.detailTextLabel?.text, "super.viewWillAppear(animated)")
+    }
+
     // MARK: - LifecycleEvent
 
     func testLifecycleEventOrder() {

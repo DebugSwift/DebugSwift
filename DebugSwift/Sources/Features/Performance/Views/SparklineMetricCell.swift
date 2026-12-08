@@ -10,17 +10,26 @@ import UIKit
 final class SparklineMetricCell: UITableViewCell {
     static let identifier = "SparklineMetricCell"
 
+    private let cardView = UIView()
+
     private let titleLabel: UILabel = {
         let label = UILabel()
-        label.font = .systemFont(ofSize: 15, weight: .medium)
-        label.textColor = .white
+        label.font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(
+            for: .systemFont(ofSize: 15, weight: .medium)
+        )
+        label.textColor = DebugSwiftTheme.Colors.primaryText
+        label.adjustsFontForContentSizeCategory = true
+        label.numberOfLines = 0
         return label
     }()
 
     private let valueLabel: UILabel = {
         let label = UILabel()
-        label.font = .monospacedDigitSystemFont(ofSize: 20, weight: .bold)
+        label.font = UIFontMetrics(forTextStyle: .title3).scaledFont(
+            for: .monospacedDigitSystemFont(ofSize: 20, weight: .bold)
+        )
         label.textAlignment = .right
+        label.adjustsFontForContentSizeCategory = true
         return label
     }()
 
@@ -28,8 +37,12 @@ final class SparklineMetricCell: UITableViewCell {
 
     private let peakMinLabel: UILabel = {
         let label = UILabel()
-        label.font = .systemFont(ofSize: 11, weight: .regular)
-        label.textColor = .gray
+        label.font = UIFontMetrics(forTextStyle: .caption1).scaledFont(
+            for: .systemFont(ofSize: 12, weight: .regular)
+        )
+        label.textColor = DebugSwiftTheme.Colors.secondaryText
+        label.adjustsFontForContentSizeCategory = true
+        label.numberOfLines = 0
         return label
     }()
 
@@ -44,25 +57,47 @@ final class SparklineMetricCell: UITableViewCell {
     }
 
     private func setupUI() {
-        backgroundColor = .black
-        contentView.backgroundColor = .black
+        backgroundColor = .clear
+        contentView.backgroundColor = .clear
         selectionStyle = .none
+        isAccessibilityElement = true
+        titleLabel.isAccessibilityElement = false
+        valueLabel.isAccessibilityElement = false
+        peakMinLabel.isAccessibilityElement = false
+        sparklineView.isAccessibilityElement = false
+
+        cardView.translatesAutoresizingMaskIntoConstraints = false
+        cardView.backgroundColor = DebugSwiftTheme.Colors.surface
+        cardView.layer.cornerRadius = DebugSwiftTheme.Radius.medium
+        cardView.layer.cornerCurve = .continuous
+        cardView.layer.borderWidth = 1
+        cardView.layer.borderColor = DebugSwiftTheme.Colors.separator
+            .resolvedColor(with: traitCollection)
+            .cgColor
 
         let topRow = UIStackView(arrangedSubviews: [titleLabel, valueLabel])
         topRow.axis = .horizontal
         topRow.alignment = .firstBaseline
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        valueLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         let stack = UIStackView(arrangedSubviews: [topRow, sparklineView, peakMinLabel])
         stack.axis = .vertical
-        stack.spacing = 6
+        stack.spacing = DebugSwiftTheme.Spacing.small
         stack.translatesAutoresizingMaskIntoConstraints = false
 
-        contentView.addSubview(stack)
+        contentView.addSubview(cardView)
+        cardView.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 12),
-            stack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
-            stack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
-            stack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -12),
+            cardView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
+            cardView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
+            cardView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 3),
+            cardView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -3),
+
+            stack.topAnchor.constraint(equalTo: cardView.topAnchor, constant: DebugSwiftTheme.Spacing.medium),
+            stack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: DebugSwiftTheme.Spacing.medium),
+            stack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -DebugSwiftTheme.Spacing.medium),
+            stack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -DebugSwiftTheme.Spacing.medium),
             sparklineView.heightAnchor.constraint(equalToConstant: 40)
         ])
     }
@@ -80,6 +115,8 @@ final class SparklineMetricCell: UITableViewCell {
         sparklineView.color = color
         sparklineView.values = measurements
         peakMinLabel.text = peakText
+        accessibilityLabel = title
+        accessibilityValue = "\(value). \(peakText)"
     }
 }
 

@@ -26,7 +26,7 @@ final class UserInfoTests: XCTestCase {
     func testGetAppBuildInfo() {
         // Given
         let expectedTitle = "Build Version:"
-        let expectedDetail = "Build: \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "")"
+        let expectedDetail = Bundle.main.infoDictionary?["CFBundleVersion"] as? String
 
         // When
         let info = UserInfo.getAppBuildInfo()
@@ -69,7 +69,9 @@ final class UserInfoTests: XCTestCase {
         let bounds = screen.bounds
         let scale = screen.scale
         let expectedTitle = "Screen Resolution:"
-        let expectedDetail = "\(bounds.size.width * scale) x \(bounds.size.height * scale) points"
+        let width = Int((bounds.size.width * scale).rounded())
+        let height = Int((bounds.size.height * scale).rounded())
+        let expectedDetail = "\(width) × \(height) px"
 
         // When
         let info = UserInfo.getScreenResolution()
@@ -118,5 +120,17 @@ final class UserInfoTests: XCTestCase {
         // Then
         XCTAssertEqual(info.title, expectedTitle)
         XCTAssertEqual(info.detail, expectedDetail)
+    }
+
+    @MainActor
+    func testDeviceInfoIsGroupedAndEveryVisibleValueIsPresent() {
+        let sections = UserInfo.sections
+        let allInfos = sections.flatMap(\.infos)
+
+        XCTAssertEqual(sections.map(\.title), ["App", "Device", "Environment", "Notifications"])
+        XCTAssertTrue(allInfos.contains { $0.title == "Hardware Identifier:" })
+        XCTAssertTrue(allInfos.contains { $0.title == "Maximum Refresh Rate:" })
+        XCTAssertTrue(allInfos.contains { $0.title == "Thermal State:" })
+        XCTAssertTrue(allInfos.allSatisfy { !$0.detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
     }
 }

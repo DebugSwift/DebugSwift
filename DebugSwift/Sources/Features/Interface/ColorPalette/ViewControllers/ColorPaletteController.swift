@@ -6,47 +6,124 @@
 import UIKit
 
 final class ColorPaletteController: BaseController {
+    private enum Section: Int {
+        case overview
+        case findings
+    }
 
-    private enum Section: Int, CaseIterable {
-        case summary
-        case issues
-        case groups
+    private struct PaletteColorEntry {
+        let color: ColorInfo
+        let groupName: String
+    }
+
+    private struct PaletteCategorySection {
+        let category: ColorCategory
+        let groups: [ColorGroup]
+        let colors: [PaletteColorEntry]
+    }
+
+    private struct PaletteIssueSummary {
+        let issue: PaletteIssue
+        var occurrenceCount: Int
+    }
+
+    private struct PaletteIssuePresentation {
+        let title: String
+        let detail: String
+        let symbolName: String
+        let tintColor: UIColor
     }
 
     private let tableView: UITableView = {
-        let tableView = UITableView(frame: .zero, style: .grouped)
+        let tableView = UITableView(frame: .zero, style: .plain)
         tableView.translatesAutoresizingMaskIntoConstraints = false
-        tableView.backgroundColor = .black
-        tableView.separatorColor = .darkGray
-        if #available(iOS 15.0, *) {
-            tableView.sectionHeaderTopPadding = 0
-        }
         return tableView
     }()
 
     private var palette: ColorPaletteSnapshot?
-    private var visibleGroups: [ColorGroup] { palette?.groups ?? [] }
-    private var visibleIssues: [PaletteIssue] { palette?.statistics.issues ?? [] }
+    private var issueSummaries: [PaletteIssueSummary] {
+        guard let palette else { return [] }
+        var summaries: [PaletteIssueSummary] = []
+        var indexByMessage: [String: Int] = [:]
+        for issue in palette.statistics.issues {
+            if let index = indexByMessage[issue.message] {
+                summaries[index].occurrenceCount += 1
+            } else {
+                indexByMessage[issue.message] = summaries.count
+                summaries.append(PaletteIssueSummary(issue: issue, occurrenceCount: 1))
+            }
+        }
+        return summaries
+    }
+
+    private var categorySections: [PaletteCategorySection] {
+        guard let palette else { return [] }
+        return ColorCategory.allCases.sorted { $0.sortOrder < $1.sortOrder }.compactMap { category in
+            let groups = palette.groups.filter { $0.category == category }
+            guard !groups.isEmpty else { return nil }
+            let colors = groups.flatMap { group in
+                group.colors.map { PaletteColorEntry(color: $0, groupName: group.name) }
+            }
+            .sorted { $0.color.usageCount > $1.color.usageCount }
+            return PaletteCategorySection(category: category, groups: groups, colors: colors)
+        }
+    }
+
+    private var findingsSectionIndex: Int? {
+        issueSummaries.isEmpty ? nil : Section.findings.rawValue
+    }
+
+    private var categorySectionStartIndex: Int {
+        issueSummaries.isEmpty ? Section.findings.rawValue : Section.findings.rawValue + 1
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "Color Palette"
-        view.backgroundColor = .black
+        view.backgroundColor = DebugSwiftTheme.Colors.canvas
+        setupNavigationItems()
+        setupTableView()
+        extractAndReload()
+    }
 
-        navigationItem.rightBarButtonItems = [
-            UIBarButtonItem(
-                image: UIImage(systemName: "square.and.arrow.up"),
-                style: .plain,
-                target: self,
-                action: #selector(exportTapped)
-            ),
-            UIBarButtonItem(
-                image: UIImage(systemName: "arrow.clockwise"),
-                style: .plain,
-                target: self,
-                action: #selector(refreshTapped)
-            )
-        ]
+    private func setupNavigationItems() {
+        let exportItem = UIBarButtonItem(
+            image: UIImage(systemName: "square.and.arrow.up"),
+            style: .plain,
+            target: self,
+            action: #selector(exportTapped)
+        )
+        exportItem.accessibilityLabel = "Export color palette"
+        exportItem.accessibilityIdentifier = "DebugSwift.palette.export"
+
+        let refreshItem = UIBarButtonItem(
+            image: UIImage(systemName: "arrow.clockwise"),
+            style: .plain,
+            target: self,
+            action: #selector(refreshTapped)
+        )
+        refreshItem.accessibilityLabel = "Refresh color palette"
+        refreshItem.accessibilityIdentifier = "DebugSwift.palette.refresh"
+        navigationItem.rightBarButtonItems = [exportItem, refreshItem]
+    }
+
+    private func setupTableView() {
+        DebugSwiftTheme.apply(to: tableView)
+        tableView.separatorStyle = .none
+        tableView.estimatedRowHeight = 80
+        tableView.rowHeight = UITableView.automaticDimension
+        tableView.estimatedSectionHeaderHeight = 48
+        tableView.sectionFooterHeight = .leastNormalMagnitude
+        if #available(iOS 15.0, *) {
+            tableView.sectionHeaderTopPadding = DebugSwiftTheme.Spacing.small
+        }
+
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.register(PaletteOverviewCell.self, forCellReuseIdentifier: PaletteOverviewCell.identifier)
+        tableView.register(PaletteIssueCell.self, forCellReuseIdentifier: PaletteIssueCell.identifier)
+        tableView.register(ColorSwatchCell.self, forCellReuseIdentifier: ColorSwatchCell.identifier)
+        tableView.register(PaletteHeaderView.self, forHeaderFooterViewReuseIdentifier: PaletteHeaderView.identifier)
 
         view.addSubview(tableView)
         NSLayoutConstraint.activate([
@@ -55,17 +132,6 @@ final class ColorPaletteController: BaseController {
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
-
-        tableView.dataSource = self
-        tableView.delegate = self
-        tableView.register(ColorSwatchCell.self, forCellReuseIdentifier: ColorSwatchCell.identifier)
-        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "summary")
-        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "issue")
-        tableView.register(PaletteHeaderView.self, forHeaderFooterViewReuseIdentifier: PaletteHeaderView.identifier)
-        tableView.estimatedRowHeight = 60
-        tableView.rowHeight = UITableView.automaticDimension
-
-        extractAndReload()
     }
 
     private func extractAndReload() {
@@ -90,8 +156,8 @@ final class ColorPaletteController: BaseController {
             })
         }
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        if let pop = alert.popoverPresentationController {
-            pop.barButtonItem = navigationItem.rightBarButtonItems?.first
+        if let popover = alert.popoverPresentationController {
+            popover.barButtonItem = navigationItem.rightBarButtonItems?.first
         }
         present(alert, animated: true)
     }
@@ -103,102 +169,163 @@ final class ColorPaletteController: BaseController {
         try? content.data(using: .utf8)?.write(to: url)
 
         let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)
-        if let pop = activity.popoverPresentationController {
-            pop.barButtonItem = navigationItem.rightBarButtonItems?.first
+        if let popover = activity.popoverPresentationController {
+            popover.barButtonItem = navigationItem.rightBarButtonItems?.first
         }
         present(activity, animated: true)
+    }
+
+    private func issuePresentation(for issue: PaletteIssue) -> PaletteIssuePresentation {
+        switch issue.kind {
+        case let .similarColors(count, sample):
+            return PaletteIssuePresentation(
+                title: "Similar colors",
+                detail: "\(count) shades cluster near \(sample). Consider sharing a color token.",
+                symbolName: "circle.lefthalf.filled",
+                tintColor: DebugSwiftTheme.Colors.warning
+            )
+        case let .lowContrast(foreground, background, ratio):
+            return PaletteIssuePresentation(
+                title: "Low contrast",
+                detail: "\(foreground) on \(background) · \(String(format: "%.1f:1", Double(ratio)))",
+                symbolName: "exclamationmark.triangle.fill",
+                tintColor: DebugSwiftTheme.Colors.danger
+            )
+        case let .notInBrandPalette(hex):
+            return PaletteIssuePresentation(
+                title: "Brand color drift",
+                detail: "\(hex) is close to a brand color but is not an exact match.",
+                symbolName: "tag.fill",
+                tintColor: DebugSwiftTheme.Colors.warning
+            )
+        case let .colorBlindUnfriendly(hex):
+            return PaletteIssuePresentation(
+                title: "Color vision concern",
+                detail: "\(hex) may be difficult to distinguish for some users.",
+                symbolName: "eye.slash.fill",
+                tintColor: DebugSwiftTheme.Colors.warning
+            )
+        }
+    }
+
+    private func categorySectionIndex(for section: Int) -> Int? {
+        let index = section - categorySectionStartIndex
+        return categorySections.indices.contains(index) ? index : nil
+    }
+
+    private func colorCountText(_ count: Int) -> String {
+        "\(count) color\(count == 1 ? "" : "s")"
+    }
+
+    private func groupCountText(_ count: Int) -> String {
+        "\(count) group\(count == 1 ? "" : "s")"
     }
 }
 
 extension ColorPaletteController: UITableViewDataSource, UITableViewDelegate {
-
     func numberOfSections(in tableView: UITableView) -> Int {
         guard palette != nil else { return 0 }
-        return Section.allCases.count + max(0, visibleGroups.count - 1)
+        return 1 + (issueSummaries.isEmpty ? 0 : 1) + categorySections.count
     }
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        guard let palette else { return 0 }
-        if section == 0 { return 1 }
-        if section == 1 { return visibleIssues.isEmpty ? 0 : visibleIssues.count }
-        let groupIndex = section - 2
-        guard groupIndex >= 0, groupIndex < palette.groups.count else { return 0 }
-        return palette.groups[groupIndex].colors.count
+        guard palette != nil else { return 0 }
+        if section == Section.overview.rawValue { return 1 }
+        if let findingsSectionIndex, section == findingsSectionIndex { return issueSummaries.count }
+        guard let categoryIndex = categorySectionIndex(for: section) else { return 0 }
+        return categorySections[categoryIndex].colors.count
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         guard let palette else { return UITableViewCell() }
 
-        if indexPath.section == 0 {
-            let cell = tableView.dequeueReusableCell(withIdentifier: "summary", for: indexPath)
-            cell.backgroundColor = .clear
-            cell.selectionStyle = .none
-            cell.textLabel?.numberOfLines = 0
-            cell.textLabel?.textColor = .white
-            cell.textLabel?.font = .systemFont(ofSize: 14)
-            cell.textLabel?.text = summaryText(for: palette)
+        if indexPath.section == Section.overview.rawValue {
+            let cell = tableView.dequeueReusableCell(
+                withIdentifier: PaletteOverviewCell.identifier,
+                for: indexPath
+            ) as! PaletteOverviewCell
+            cell.configure(with: palette)
             return cell
         }
 
-        if indexPath.section == 1 {
-            let cell = tableView.dequeueReusableCell(withIdentifier: "issue", for: indexPath)
-            cell.backgroundColor = .clear
-            cell.selectionStyle = .none
-            cell.textLabel?.numberOfLines = 0
-            cell.textLabel?.textColor = .systemYellow
-            cell.textLabel?.font = .systemFont(ofSize: 13)
-            cell.textLabel?.text = visibleIssues[indexPath.row].message
+        if let findingsSectionIndex, indexPath.section == findingsSectionIndex {
+            guard issueSummaries.indices.contains(indexPath.row) else { return UITableViewCell() }
+            let summary = issueSummaries[indexPath.row]
+            let presentation = issuePresentation(for: summary.issue)
+            let cell = tableView.dequeueReusableCell(
+                withIdentifier: PaletteIssueCell.identifier,
+                for: indexPath
+            ) as! PaletteIssueCell
+            cell.configure(
+                title: presentation.title,
+                detail: presentation.detail,
+                symbolName: presentation.symbolName,
+                tintColor: presentation.tintColor,
+                occurrenceCount: summary.occurrenceCount
+            )
             return cell
         }
 
-        let groupIndex = indexPath.section - 2
-        let group = palette.groups[groupIndex]
-        let color = group.colors[indexPath.row]
-        let cell = tableView.dequeueReusableCell(withIdentifier: ColorSwatchCell.identifier, for: indexPath) as! ColorSwatchCell
-        cell.configure(with: color)
+        guard let categoryIndex = categorySectionIndex(for: indexPath.section),
+              categorySections[categoryIndex].colors.indices.contains(indexPath.row)
+        else {
+            return UITableViewCell()
+        }
+        let entry = categorySections[categoryIndex].colors[indexPath.row]
+        let cell = tableView.dequeueReusableCell(
+            withIdentifier: ColorSwatchCell.identifier,
+            for: indexPath
+        ) as! ColorSwatchCell
+        cell.configure(with: entry.color, groupName: entry.groupName)
         return cell
     }
 
     func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
-        guard let palette else { return nil }
-        let header = tableView.dequeueReusableHeaderFooterView(withIdentifier: PaletteHeaderView.identifier) as? PaletteHeaderView
-        if section == 0 {
-            header?.configure(title: "Summary", count: palette.statistics.totalColors)
-        } else if section == 1 {
-            guard !visibleIssues.isEmpty else { return nil }
-            header?.configure(title: "Issues Detected", count: visibleIssues.count)
-        } else {
-            let groupIndex = section - 2
-            guard groupIndex < palette.groups.count else { return nil }
-            let group = palette.groups[groupIndex]
-            header?.configure(title: "\(group.category.displayName) — \(group.name)", count: group.colors.count)
+        guard section != Section.overview.rawValue,
+              let header = tableView.dequeueReusableHeaderFooterView(
+                withIdentifier: PaletteHeaderView.identifier
+              ) as? PaletteHeaderView
+        else {
+            return nil
         }
+
+        if let findingsSectionIndex, section == findingsSectionIndex {
+            let findingCount = issueSummaries.reduce(0) { $0 + $1.occurrenceCount }
+            header.configure(
+                title: "Issues to review",
+                detail: "\(findingCount) finding\(findingCount == 1 ? "" : "s")"
+            )
+            return header
+        }
+
+        guard let categoryIndex = categorySectionIndex(for: section) else { return nil }
+        let category = categorySections[categoryIndex]
+        header.configure(
+            title: category.category.displayName,
+            detail: "\(colorCountText(category.colors.count)) · \(groupCountText(category.groups.count))"
+        )
         return header
     }
 
     func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
-        if section == 1, visibleIssues.isEmpty { return .leastNonzeroMagnitude }
-        return 36
+        section == Section.overview.rawValue ? .leastNormalMagnitude : UITableView.automaticDimension
+    }
+
+    func tableView(_ tableView: UITableView, heightForFooterInSection section: Int) -> CGFloat {
+        .leastNormalMagnitude
     }
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        tableView.deselectRow(at: indexPath, animated: true)
-        guard indexPath.section >= 2, let palette else { return }
-        let groupIndex = indexPath.section - 2
-        let color = palette.groups[groupIndex].colors[indexPath.row]
-        let detail = ColorDetailController(color: color, palette: palette)
+        tableView.deselectRow(at: indexPath, animated: false)
+        guard indexPath.section >= categorySectionStartIndex,
+              let palette,
+              let categoryIndex = categorySectionIndex(for: indexPath.section),
+              categorySections[categoryIndex].colors.indices.contains(indexPath.row)
+        else {
+            return
+        }
+        let entry = categorySections[categoryIndex].colors[indexPath.row]
+        let detail = ColorDetailController(color: entry.color, palette: palette)
         navigationController?.pushViewController(detail, animated: true)
-    }
-
-    private func summaryText(for palette: ColorPaletteSnapshot) -> String {
-        var lines: [String] = []
-        if let screen = palette.screenName {
-            lines.append("Screen: \(screen)")
-        }
-        lines.append("Colors: \(palette.statistics.totalColors)  •  Groups: \(palette.statistics.totalGroups)  •  Usages: \(palette.statistics.totalUsages)")
-        if let most = palette.statistics.mostUsed {
-            lines.append("Most used: \(most.hex) (\(most.usageCount)×)")
-        }
-        return lines.joined(separator: "\n")
     }
 }

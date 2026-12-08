@@ -20,14 +20,13 @@ final class NetworkSessionRequestListViewController: BaseController {
         searchController.obscuresBackgroundDuringPresentation = false
         searchController.searchResultsUpdater = self
         searchController.searchBar.placeholder = "Search requests"
+        searchController.searchBar.accessibilityLabel = "Search saved requests"
         return searchController
     }()
 
     private lazy var tableView: UITableView = {
         let tableView = UITableView()
         tableView.translatesAutoresizingMaskIntoConstraints = false
-        tableView.backgroundColor = UIColor.black
-        tableView.tintColor = .systemBlue
         tableView.estimatedRowHeight = 85
         tableView.dataSource = self
         tableView.delegate = self
@@ -38,7 +37,11 @@ final class NetworkSessionRequestListViewController: BaseController {
         return tableView
     }()
 
-    private lazy var emptyStateView = NetworkEmptyStateView(message: "No requests in this session.")
+    private lazy var emptyStateView = DebugSwiftMessageStateView(
+        symbol: "tray",
+        title: "No requests in this session",
+        message: "Requests captured during this session will appear here."
+    )
 
     init(sessionID: UUID, titleText: String) {
         self.viewModel = NetworkSessionRequestListViewModel(sessionID: sessionID)
@@ -68,6 +71,7 @@ final class NetworkSessionRequestListViewController: BaseController {
 
     private func setup() {
         view.addSubview(tableView)
+        DebugSwiftTheme.apply(to: tableView)
         navigationItem.searchController = searchController
         navigationItem.hidesSearchBarWhenScrolling = false
         definesPresentationContext = true
@@ -95,6 +99,7 @@ final class NetworkSessionRequestListViewController: BaseController {
                 target: self,
                 action: #selector(exportHARTapped)
             )
+            exportButton.accessibilityLabel = "Export selected requests as HAR"
             exportButton.isEnabled = selectedCount > 0
 
             let isAllSelected = !viewModel.isEmpty && selectedCount == viewModel.numberOfRequests
@@ -105,6 +110,7 @@ final class NetworkSessionRequestListViewController: BaseController {
                 target: self,
                 action: #selector(toggleSelectAllTapped)
             )
+            toggleSelectAllButton.accessibilityLabel = isAllSelected ? "Deselect all requests" : "Select all requests"
             navigationItem.rightBarButtonItems = [exportButton, toggleSelectAllButton]
             navigationItem.leftBarButtonItem = UIBarButtonItem(
                 title: "Cancel",
@@ -119,12 +125,14 @@ final class NetworkSessionRequestListViewController: BaseController {
                 target: self,
                 action: #selector(shareTapped)
             )
+            shareButton.accessibilityLabel = "Select requests to export"
             let importButton = UIBarButtonItem(
                 image: injectionSymbolImage(),
                 style: .plain,
                 target: self,
                 action: #selector(importSessionTapped)
             )
+            importButton.accessibilityLabel = "Import requests into Response Modifier"
             navigationItem.rightBarButtonItems = [shareButton, importButton]
             navigationItem.leftBarButtonItem = nil
         }
@@ -188,6 +196,15 @@ final class NetworkSessionRequestListViewController: BaseController {
 
     private func updateEmptyState() {
         if viewModel.isEmpty {
+            let isSearchEmpty = !(searchController.searchBar.text ?? "").isEmpty
+                && viewModel.totalRequestsCount > 0
+            emptyStateView.configure(
+                symbol: isSearchEmpty ? "magnifyingglass" : "tray",
+                title: isSearchEmpty ? "No matching requests" : "No requests in this session",
+                message: isSearchEmpty
+                    ? "Try a different URL or search term."
+                    : "Requests captured during this session will appear here."
+            )
             tableView.backgroundView = emptyStateView
             tableView.separatorStyle = .none
         } else {
@@ -245,7 +262,7 @@ extension NetworkSessionRequestListViewController: UITableViewDataSource, UITabl
             for: indexPath
         ) as! NetworkTableViewCell
         cell.setup(request.makeHttpModel())
-        cell.selectionStyle = .default
+        cell.selectionStyle = .none
         return cell
     }
 

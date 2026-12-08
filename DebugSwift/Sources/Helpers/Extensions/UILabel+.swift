@@ -10,13 +10,15 @@ import UIKit
 
 extension UILabel {
     func setAttributedText(title: String, subtitle: String, scale: CGFloat) {
+        let metrics = UIFontMetrics(forTextStyle: .body)
+        let captionMetrics = UIFontMetrics(forTextStyle: .footnote)
         let titleAttributes: [NSAttributedString.Key: Any] = [
-            .font: UIFont.systemFont(ofSize: 16 * scale)
+            .font: metrics.scaledFont(for: .systemFont(ofSize: 16 * scale))
         ]
 
         let subtitleAttributes: [NSAttributedString.Key: Any] = [
-            .font: UIFont.systemFont(ofSize: 12 * scale),
-            .foregroundColor: UIColor.lightGray
+            .font: captionMetrics.scaledFont(for: .systemFont(ofSize: 12 * scale)),
+            .foregroundColor: DebugSwiftTheme.Colors.secondaryText
         ]
 
         let attributedString = NSMutableAttributedString()
@@ -36,5 +38,6 @@ extension UILabel {
 
         attributedText = attributedString
         numberOfLines = 0
+        adjustsFontForContentSizeCategory = true
     }
 }

@@ -73,7 +73,7 @@ final class SettingCell: UITableViewCell {
         
         if accessoryView == nil {
             accessoryType = .disclosureIndicator
-            selectionStyle = .default
+            selectionStyle = .none
             detailLabel.isHidden = true
         } else {
             accessoryType = .none

@@ -40,6 +40,7 @@ class BaseControllerTests: XCTestCase {
         controller.viewWillAppear(true)
 
         // Then
-        XCTAssertTrue(navigationController.navigationBar.prefersLargeTitles)
+        XCTAssertFalse(navigationController.navigationBar.prefersLargeTitles)
+        XCTAssertEqual(controller.navigationItem.largeTitleDisplayMode, .never)
     }
 }

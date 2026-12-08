@@ -9,17 +9,26 @@
 import UIKit
 
 class TopLevelViewWrapper: UIView {
+    private var visibilityTransition = 0
+
     func toggle(with newValue: Bool) {
+        visibilityTransition += 1
+        let activeTransition = visibilityTransition
+
         if newValue {
+            isHidden = false
             showWidgetWindow()
         }
 
         UIView.animate(
             withDuration: 0.35,
+            delay: 0,
+            options: [.beginFromCurrentState, .curveEaseInOut],
             animations: {
                 self.alpha = newValue ? 1.0 : 0.0
             }
         ) { _ in
+            guard self.visibilityTransition == activeTransition else { return }
             self.isHidden = !newValue
             if !newValue {
                 self.removeWidgetWindow()

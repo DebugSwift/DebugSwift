@@ -166,7 +166,7 @@ extension PushNotificationSettingsController: UITableViewDataSource {
             cell.textLabel?.text = "Interaction Delay"
             cell.detailTextLabel?.text = String(format: "%.1fs", configuration.interactionDelay)
             cell.accessoryType = configuration.autoInteraction ? UITableViewCell.AccessoryType.disclosureIndicator : UITableViewCell.AccessoryType.none
-            cell.selectionStyle = configuration.autoInteraction ? UITableViewCell.SelectionStyle.default : UITableViewCell.SelectionStyle.none
+            cell.selectionStyle = .none
             cell.textLabel?.textColor = configuration.autoInteraction ? UIColor.label : UIColor.systemGray3
             return cell
             
@@ -295,4 +295,4 @@ extension PushNotificationSettingsController: MenuSwitchTableViewCellDelegate {
             break
         }
     }
-} 
+}

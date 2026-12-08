@@ -13,10 +13,11 @@ final class ResourcesGenericController: BaseTableController {
     var hideNavigationAddButton = false
     var onDataChanged: (() -> Void)?
     var onEditModeChanged: ((Bool) -> Void)?
+    var navigationItemsDidChange: (() -> Void)?
 
     init(viewModel: ResourcesGenericListViewModel) {
         self.viewModel = viewModel
-        super.init(style: .grouped)
+        super.init(style: viewModel.isCustomActionEnable ? .plain : .grouped)
     }
 
     @available(*, unavailable)
@@ -50,7 +51,9 @@ final class ResourcesGenericController: BaseTableController {
         setupTableView()
         setupEmptyState()
         setupSearch()
-        setupLongPressGesture()
+        if !viewModel.isCustomActionEnable {
+            setupLongPressGesture()
+        }
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -64,10 +67,17 @@ final class ResourcesGenericController: BaseTableController {
             UITableViewCell.self,
             forCellReuseIdentifier: .cell
         )
+        tableView.register(
+            DebugSwiftFeatureCardCell.self,
+            forCellReuseIdentifier: DebugSwiftFeatureCardCell.identifier
+        )
         tableView.rowHeight = UITableView.automaticDimension
         tableView.estimatedRowHeight = 80
         tableView.tableFooterView = UIView()
         tableView.backgroundColor = UIColor.black
+        if viewModel.isCustomActionEnable {
+            tableView.separatorStyle = .none
+        }
         tableView.allowsMultipleSelectionDuringEditing = true
 
         updateNavigationButtons()
@@ -178,6 +188,8 @@ final class ResourcesGenericController: BaseTableController {
     }
     
     private func updateNavigationButtons() {
+        defer { navigationItemsDidChange?() }
+
         // If parent is handling buttons, don't show any navigation buttons
         if hideNavigationAddButton {
             navigationItem.rightBarButtonItems = []
@@ -385,9 +397,26 @@ final class ResourcesGenericController: BaseTableController {
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath)
         -> UITableViewCell {
-        let cell = tableView.dequeueReusableCell(withIdentifier: .cell, for: indexPath)
-
         let dataSource = viewModel.dataSourceForItem(atIndex: indexPath.row)
+
+        if viewModel.isCustomActionEnable && !isInEditMode {
+            let cell = tableView.dequeueReusableCell(
+                withIdentifier: DebugSwiftFeatureCardCell.identifier,
+                for: indexPath
+            ) as! DebugSwiftFeatureCardCell
+            cell.configure(
+                title: dataSource.title,
+                subtitle: "Tap to run this action.",
+                symbolName: "bolt.fill",
+                symbolColor: DebugSwiftTheme.Colors.accent,
+                isOn: nil,
+                accessibilityIdentifier: "DebugSwift.customAction.\(indexPath.row)",
+                accessibilityHint: "Runs this custom action."
+            )
+            return cell
+        }
+
+        let cell = tableView.dequeueReusableCell(withIdentifier: .cell, for: indexPath)
         
         // Don't show action icons in edit mode
         if !isInEditMode {
@@ -442,14 +471,16 @@ final class ResourcesGenericController: BaseTableController {
             return
         }
 
-        UIView.animate(
-            withDuration: 0.3,
-            animations: {
-                cell.alpha = 0.5
-            }
-        ) { _ in
-            UIView.animate(withDuration: 0.3) {
-                cell.alpha = 1.0
+        if !viewModel.isCustomActionEnable {
+            UIView.animate(
+                withDuration: 0.3,
+                animations: {
+                    cell.alpha = 0.5
+                }
+            ) { _ in
+                UIView.animate(withDuration: 0.3) {
+                    cell.alpha = 1.0
+                }
             }
         }
 

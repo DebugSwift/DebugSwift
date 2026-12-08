@@ -9,11 +9,8 @@ import UIKit
 
 final class CrashViewController: BaseController {
     private let tableView: UITableView = {
-        let tableView = UITableView()
+        let tableView = UITableView(frame: .zero, style: .plain)
         tableView.translatesAutoresizingMaskIntoConstraints = false
-        tableView.backgroundColor = UIColor.black
-        tableView.separatorColor = .darkGray
-
         return tableView
     }()
 
@@ -30,20 +27,14 @@ final class CrashViewController: BaseController {
     }
 
     func setupTable() {
+        DebugSwiftTheme.apply(to: tableView)
+        tableView.separatorStyle = .none
+        tableView.rowHeight = UITableView.automaticDimension
+        tableView.estimatedRowHeight = 124
         tableView.delegate = self
         tableView.dataSource = self
-
-        tableView.register(
-            UITableViewCell.self,
-            forCellReuseIdentifier: .cell
-        )
-
-        tableView.register(
-            MenuSwitchTableViewCell.self,
-            forCellReuseIdentifier: MenuSwitchTableViewCell.identifier
-        )
-
-        view.backgroundColor = UIColor.black
+        tableView.register(CrashListCell.self, forCellReuseIdentifier: CrashListCell.identifier)
+        view.backgroundColor = DebugSwiftTheme.Colors.canvas
         view.addSubview(tableView)
 
         NSLayoutConstraint.activate([
@@ -52,6 +43,8 @@ final class CrashViewController: BaseController {
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
+
+        updateEmptyState()
     }
 
     func setupTabBar() {
@@ -78,11 +71,25 @@ final class CrashViewController: BaseController {
                 leftButtonHandler: { _ in
                     self?.viewModel.handleClearAction()
                     self?.tableView.reloadData()
+                    self?.updateEmptyState()
                 },
                 rightButtonTitle: "Cancel",
                 rightButtonStyle: .cancel
             )
         }
+    }
+
+    private func updateEmptyState() {
+        guard viewModel.numberOfItems() == 0 else {
+            tableView.backgroundView = nil
+            return
+        }
+
+        tableView.backgroundView = DebugSwiftMessageStateView(
+            symbol: "checkmark.seal",
+            title: "No crash reports",
+            message: "Crash reports captured by DebugSwift will appear here."
+        )
     }
 }
 
@@ -105,10 +112,10 @@ extension CrashViewController: UITableViewDataSource, UITableViewDelegate {
         case .crashes:
             let data = viewModel.dataSourceForItem(atIndex: indexPath.row)
             let cell = tableView.dequeueReusableCell(
-                withIdentifier: .cell,
+                withIdentifier: CrashListCell.identifier,
                 for: indexPath
-            )
-            cell.setup(title: data.title, subtitle: data.value)
+            ) as! CrashListCell
+            cell.configure(with: data)
             return cell
         default:
             return .init()
@@ -120,10 +127,11 @@ extension CrashViewController: UITableViewDataSource, UITableViewDelegate {
     }
 
     func tableView(_: UITableView, titleForHeaderInSection section: Int) -> String? {
-        section == 1 && viewModel.numberOfItems() != 0 ? "Crashes" : nil
+        section == 0 && viewModel.numberOfItems() != 0 ? "Saved crashes" : nil
     }
 
     func tableView(_: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: false)
         var controller: UIViewController?
         switch Features(rawValue: indexPath.section) {
         case .crashes:

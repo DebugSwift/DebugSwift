@@ -23,7 +23,7 @@ final class HeadersViewController: BaseTableController {
         }
         .sorted { $0.key.lowercased() < $1.key.lowercased() } ?? []
         self.filteredHeaders = self.headers
-        super.init()
+        super.init(style: .plain)
     }
     
     private static func isValidJSON(_ string: String) -> Bool {
@@ -82,8 +82,10 @@ final class HeadersViewController: BaseTableController {
     private func setupUI() {
         title = headerTitle
         tableView.register(HeaderCell.self, forCellReuseIdentifier: "HeaderCell")
+        tableView.rowHeight = UITableView.automaticDimension
+        tableView.estimatedRowHeight = 64
         tableView.separatorStyle = .singleLine
-        tableView.separatorColor = .darkGray
+        tableView.separatorColor = DebugSwiftTheme.Colors.separator
         
         // Setup search
         setupSearch()
@@ -182,26 +184,32 @@ extension HeadersViewController: UISearchResultsUpdating {
 final class HeaderCell: UITableViewCell {
     private let keyLabel: UILabel = {
         let label = UILabel()
-        label.font = .systemFont(ofSize: 14, weight: .medium)
-        label.textColor = .white
+        label.font = .preferredFont(forTextStyle: .subheadline)
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = DebugSwiftTheme.Colors.primaryText
+        label.numberOfLines = 0
+        label.lineBreakMode = .byWordWrapping
         label.translatesAutoresizingMaskIntoConstraints = false
-        label.setContentCompressionResistancePriority(.required, for: .horizontal)
+        label.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         return label
     }()
     
     private let valueLabel: UILabel = {
         let label = UILabel()
-        label.font = .systemFont(ofSize: 14, weight: .regular)
-        label.textColor = .lightGray
-        label.numberOfLines = 3
-        label.textAlignment = .right
+        label.font = .preferredFont(forTextStyle: .subheadline)
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = DebugSwiftTheme.Colors.secondaryText
+        label.numberOfLines = 0
+        // Header values can contain long tokens (ETags, cookies, cache keys).
+        label.lineBreakMode = .byCharWrapping
+        label.textAlignment = .left
         label.translatesAutoresizingMaskIntoConstraints = false
         return label
     }()
     
     private let chevronImageView: UIImageView = {
         let imageView = UIImageView(image: UIImage(systemName: "chevron.right"))
-        imageView.tintColor = .lightGray
+        imageView.tintColor = DebugSwiftTheme.Colors.tertiaryText
         imageView.translatesAutoresizingMaskIntoConstraints = false
         imageView.contentMode = .scaleAspectFit
         imageView.isHidden = true
@@ -218,8 +226,8 @@ final class HeaderCell: UITableViewCell {
     }
     
     private func setupUI() {
-        backgroundColor = .black
-        contentView.backgroundColor = .black
+        backgroundColor = DebugSwiftTheme.Colors.canvas
+        contentView.backgroundColor = DebugSwiftTheme.Colors.canvas
         selectionStyle = .none
         
         contentView.addSubview(keyLabel)
@@ -241,13 +249,18 @@ final class HeaderCell: UITableViewCell {
             valueLabel.trailingAnchor.constraint(equalTo: chevronImageView.leadingAnchor, constant: -8),
             valueLabel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -12),
             
-            keyLabel.widthAnchor.constraint(lessThanOrEqualTo: contentView.widthAnchor, multiplier: 0.4)
+            keyLabel.widthAnchor.constraint(equalTo: contentView.widthAnchor, multiplier: 0.38)
         ])
     }
     
     func configure(key: String, value: String, isJSON: Bool, itemCount: Int) {
         keyLabel.text = key
         chevronImageView.isHidden = !isJSON
+        accessibilityLabel = isJSON && itemCount > 0 ? "\(key), \(itemCount) items" : "\(key): \(value)"
+        accessibilityHint = isJSON
+            ? "Opens the JSON value. Press and hold to copy the header."
+            : "Press and hold to copy the header."
+        accessibilityTraits = isJSON ? .button : .staticText
         
         if isJSON && itemCount > 0 {
             // Show count instead of value for JSON

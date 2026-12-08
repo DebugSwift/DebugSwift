@@ -7,7 +7,6 @@
 //
 
 import UIKit
-import SwiftUI
 
 enum NetworkInspectorMode {
     case http
@@ -17,62 +16,31 @@ enum NetworkInspectorMode {
 
 final class NetworkViewController: BaseController, MainFeatureType {
     var controllerType: DebugSwiftFeature { .network }
+    private let emptyStateView = DebugSwiftMessageStateView(
+        symbol: "antenna.radiowaves.left.and.right",
+        title: "No requests yet",
+        message: "Captured network traffic will appear here."
+    )
+    private var tableTopToStatsConstraint: NSLayoutConstraint?
+    private var tableTopToSegmentConstraint: NSLayoutConstraint?
 
     private let segmentedControl: UISegmentedControl = {
         let items = ["HTTP", "WebSocket", "WebView"]
         let control = UISegmentedControl(items: items)
         control.translatesAutoresizingMaskIntoConstraints = false
         control.selectedSegmentIndex = 0
-        control.backgroundColor = .systemGray6
-        control.selectedSegmentTintColor = .systemBlue
         return control
     }()
 
-    // New HTTP Statistics Header
-    private let httpStatsView: UIView = {
-        let view = UIView()
-        view.backgroundColor = UIColor.systemGray6.withAlphaComponent(0.3)
-        view.layer.cornerRadius = 8
+    private let statsHeaderView: NetworkStatsHeaderView = {
+        let view = NetworkStatsHeaderView()
         view.translatesAutoresizingMaskIntoConstraints = false
         return view
-    }()
-    
-    private let totalRequestsLabel: UILabel = {
-        let label = UILabel()
-        label.font = UIFont.systemFont(ofSize: 12, weight: .semibold)
-        label.textColor = .systemBlue
-        label.textAlignment = .center
-        return label
-    }()
-    
-    private let successRateLabel: UILabel = {
-        let label = UILabel()
-        label.font = UIFont.systemFont(ofSize: 12, weight: .semibold)
-        label.textColor = .systemGreen
-        label.textAlignment = .center
-        return label
-    }()
-    
-    private let avgResponseTimeLabel: UILabel = {
-        let label = UILabel()
-        label.font = UIFont.systemFont(ofSize: 12, weight: .semibold)
-        label.textColor = .systemOrange
-        label.textAlignment = .center
-        return label
-    }()
-    
-    private let totalTimeLabel: UILabel = {
-        let label = UILabel()
-        label.font = UIFont.systemFont(ofSize: 12, weight: .semibold)
-        label.textColor = .systemPurple
-        label.textAlignment = .center
-        return label
     }()
 
     let tableView: UITableView = {
         let tableView = UITableView()
         tableView.translatesAutoresizingMaskIntoConstraints = false
-        tableView.backgroundColor = UIColor.black
         tableView.estimatedRowHeight = 85
         return tableView
     }()
@@ -90,8 +58,11 @@ final class NetworkViewController: BaseController, MainFeatureType {
         let button = UIButton(type: .system)
         button.setImage(UIImage(systemName: "line.3.horizontal.decrease.circle"), for: .normal)
         button.tintColor = .systemBlue
-        button.backgroundColor = UIColor.systemBlue.withAlphaComponent(0.1)
-        button.layer.cornerRadius = 18
+        button.backgroundColor = DebugSwiftTheme.Colors.interactiveSurface
+        button.layer.cornerRadius = DebugSwiftTheme.Radius.medium
+        button.accessibilityLabel = "Filter network requests"
+        button.accessibilityHint = "Opens request filtering options"
+        button.accessibilityIdentifier = "DebugSwift.networkFilter"
         button.translatesAutoresizingMaskIntoConstraints = false
         return button
     }()
@@ -138,6 +109,7 @@ final class NetworkViewController: BaseController, MainFeatureType {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        updateHTTPStatistics()
 
         if viewModel.firstIn {
             viewModel.firstIn = false
@@ -185,17 +157,6 @@ final class NetworkViewController: BaseController, MainFeatureType {
                 self?.loadWebSocketConnections()
             }
         }
-        
-        // WebSocket notifications
-        NotificationCenter.default.addObserver(
-            forName: NSNotification.Name("reloadWebSocket_DebugSwift"),
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.loadWebSocketConnections()
-            }
-        }
     }
 
     func reloadHttp(
@@ -215,72 +176,22 @@ final class NetworkViewController: BaseController, MainFeatureType {
         applyAdvancedFilter()
         
         // Use batch updates for better performance
-        if tableView.window != nil {
-            tableView.reloadData()
-        }
+        reloadTableView()
 
         if needScrollToEnd {
             scrollToBottom()
         }
     }
     
-    // MARK: - HTTP Statistics
-    
     private func setupHTTPStatsView() {
-        view.addSubview(httpStatsView)
-        
-        let stackView = UIStackView(arrangedSubviews: [
-            createStatView(titleLabel: UILabel(), valueLabel: totalRequestsLabel, title: "Total"),
-            createStatView(titleLabel: UILabel(), valueLabel: successRateLabel, title: "Success"),
-            createStatView(titleLabel: UILabel(), valueLabel: avgResponseTimeLabel, title: "Avg Time"),
-            createStatView(titleLabel: UILabel(), valueLabel: totalTimeLabel, title: "Total Time")
-        ])
-        stackView.axis = .horizontal
-        stackView.distribution = .fillEqually
-        stackView.translatesAutoresizingMaskIntoConstraints = false
-        
-        httpStatsView.addSubview(stackView)
+        view.addSubview(statsHeaderView)
         
         NSLayoutConstraint.activate([
-            httpStatsView.topAnchor.constraint(equalTo: segmentedControl.bottomAnchor, constant: 8),
-            httpStatsView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-            httpStatsView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -60), // Leave space for filter button
-            httpStatsView.heightAnchor.constraint(equalToConstant: 50),
-            
-            stackView.topAnchor.constraint(equalTo: httpStatsView.topAnchor, constant: 8),
-            stackView.leadingAnchor.constraint(equalTo: httpStatsView.leadingAnchor, constant: 8),
-            stackView.trailingAnchor.constraint(equalTo: httpStatsView.trailingAnchor, constant: -8),
-            stackView.bottomAnchor.constraint(equalTo: httpStatsView.bottomAnchor, constant: -8)
+            statsHeaderView.topAnchor.constraint(equalTo: segmentedControl.bottomAnchor, constant: 8),
+            statsHeaderView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+            statsHeaderView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -68),
+            statsHeaderView.heightAnchor.constraint(greaterThanOrEqualToConstant: 58)
         ])
-    }
-    
-    private func createStatView(titleLabel: UILabel, valueLabel: UILabel, title: String) -> UIView {
-        let containerView = UIView()
-        
-        titleLabel.text = title
-        titleLabel.font = UIFont.systemFont(ofSize: 10, weight: .medium)
-        titleLabel.textColor = .lightGray
-        titleLabel.textAlignment = .center
-        
-        valueLabel.textAlignment = .center
-        
-        [titleLabel, valueLabel].forEach {
-            containerView.addSubview($0)
-            $0.translatesAutoresizingMaskIntoConstraints = false
-        }
-        
-        NSLayoutConstraint.activate([
-            valueLabel.topAnchor.constraint(equalTo: containerView.topAnchor),
-            valueLabel.leadingAnchor.constraint(equalTo: containerView.leadingAnchor),
-            valueLabel.trailingAnchor.constraint(equalTo: containerView.trailingAnchor),
-            
-            titleLabel.topAnchor.constraint(equalTo: valueLabel.bottomAnchor, constant: 2),
-            titleLabel.leadingAnchor.constraint(equalTo: containerView.leadingAnchor),
-            titleLabel.trailingAnchor.constraint(equalTo: containerView.trailingAnchor),
-            titleLabel.bottomAnchor.constraint(equalTo: containerView.bottomAnchor)
-        ])
-        
-        return containerView
     }
     
     private func updateHTTPStatistics() {
@@ -292,12 +203,12 @@ final class NetworkViewController: BaseController, MainFeatureType {
         let requests = currentMode == .webview ? viewModel.webViewModels : viewModel.httpModels
         
         // Total requests
-        totalRequestsLabel.text = "\(requests.count)"
+        let requestCount = requests.count
         
         // Success rate
         let successCount = requests.filter { $0.isSuccess }.count
         let successRate = requests.isEmpty ? 0 : (Double(successCount) / Double(requests.count)) * 100
-        successRateLabel.text = String(format: "%.1f%%", successRate)
+        let formattedSuccessRate = String(format: "%.1f%%", successRate)
         
         // Average response time
         let durations = requests.compactMap { request -> Double? in
@@ -305,37 +216,40 @@ final class NetworkViewController: BaseController, MainFeatureType {
             return Double(duration.replacingOccurrences(of: " (s)", with: ""))
         }
         
+        let averageDuration: String
         if !durations.isEmpty {
             let avgDuration = durations.reduce(0, +) / Double(durations.count)
             if avgDuration < 1.0 {
-                avgResponseTimeLabel.text = String(format: "%.0fms", avgDuration * 1000)
+                averageDuration = String(format: "%.0fms", avgDuration * 1000)
             } else {
-                avgResponseTimeLabel.text = String(format: "%.2fs", avgDuration)
+                averageDuration = String(format: "%.2fs", avgDuration)
             }
         } else {
-            avgResponseTimeLabel.text = "0ms"
+            averageDuration = "0ms"
         }
         
         // Total time
+        let totalDuration: String
         if !durations.isEmpty {
             let totalTime = durations.reduce(0, +)
             if totalTime < 1.0 {
-                totalTimeLabel.text = String(format: "%.0fms", totalTime * 1000)
+                totalDuration = String(format: "%.0fms", totalTime * 1000)
             } else {
-                totalTimeLabel.text = String(format: "%.2fs", totalTime)
+                totalDuration = String(format: "%.2fs", totalTime)
             }
         } else {
-            totalTimeLabel.text = "0ms"
+            totalDuration = "0ms"
         }
-    }
-    
-    private func formatBytes(_ bytes: Int) -> String {
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .binary
-        return formatter.string(fromByteCount: Int64(bytes))
+        statsHeaderView.update(
+            requests: requestCount,
+            successRate: formattedSuccessRate,
+            average: averageDuration,
+            total: totalDuration
+        )
     }
     
     private func startStatsTimer() {
+        guard statsUpdateTimer == nil else { return }
         statsUpdateTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
             DispatchQueue.main.async {
                 if self?.currentMode == .http || self?.currentMode == .webview {
@@ -357,11 +271,11 @@ final class NetworkViewController: BaseController, MainFeatureType {
         filterButton.addTarget(self, action: #selector(showFilterOptions), for: .touchUpInside)
         
         NSLayoutConstraint.activate([
-            filterButton.leadingAnchor.constraint(equalTo: httpStatsView.trailingAnchor, constant: 8),
+            filterButton.leadingAnchor.constraint(equalTo: statsHeaderView.trailingAnchor, constant: 8),
             filterButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-            filterButton.centerYAnchor.constraint(equalTo: httpStatsView.centerYAnchor),
-            filterButton.widthAnchor.constraint(equalToConstant: 36),
-            filterButton.heightAnchor.constraint(equalToConstant: 36)
+            filterButton.centerYAnchor.constraint(equalTo: statsHeaderView.centerYAnchor),
+            filterButton.widthAnchor.constraint(equalToConstant: 44),
+            filterButton.heightAnchor.constraint(equalToConstant: 44)
         ])
     }
     
@@ -370,7 +284,7 @@ final class NetworkViewController: BaseController, MainFeatureType {
             self?.currentFilter = newFilter
             self?.applyAdvancedFilter()
             self?.updateFilterButtonAppearance()
-            self?.tableView.reloadData()
+            self?.reloadTableView()
         }
         
         let navController = UINavigationController(rootViewController: filterController)
@@ -384,11 +298,13 @@ final class NetworkViewController: BaseController, MainFeatureType {
                 self.filterButton.backgroundColor = UIColor.systemBlue.withAlphaComponent(0.2)
                 self.filterButton.tintColor = .systemBlue
                 self.filterButton.transform = CGAffineTransform(scaleX: 1.1, y: 1.1)
+                self.filterButton.accessibilityValue = "Active"
             } else {
                 self.filterButton.setImage(UIImage(systemName: "line.3.horizontal.decrease.circle"), for: .normal)
                 self.filterButton.backgroundColor = UIColor.systemBlue.withAlphaComponent(0.1)
                 self.filterButton.tintColor = .systemBlue
                 self.filterButton.transform = CGAffineTransform.identity
+                self.filterButton.accessibilityValue = "Inactive"
             }
         }
     }
@@ -403,13 +319,16 @@ final class NetworkViewController: BaseController, MainFeatureType {
     
     private func setupSegmentedControl() {
         view.addSubview(segmentedControl)
+        DebugSwiftTheme.apply(to: segmentedControl)
+        segmentedControl.accessibilityLabel = "Network inspection mode"
+        segmentedControl.accessibilityIdentifier = "DebugSwift.networkMode"
         segmentedControl.addTarget(self, action: #selector(segmentedControlChanged), for: .valueChanged)
         
         NSLayoutConstraint.activate([
             segmentedControl.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
             segmentedControl.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
             segmentedControl.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-            segmentedControl.heightAnchor.constraint(equalToConstant: 32)
+            segmentedControl.heightAnchor.constraint(equalToConstant: 36)
         ])
     }
     
@@ -431,9 +350,15 @@ final class NetworkViewController: BaseController, MainFeatureType {
     }
     
     private func updateVisibilityForMode() {
+        let showsHTTPControls = currentMode != .websocket
+        statsHeaderView.isHidden = !showsHTTPControls
+        filterButton.isHidden = !showsHTTPControls
+
+        tableTopToStatsConstraint?.isActive = showsHTTPControls
+        tableTopToSegmentConstraint?.isActive = !showsHTTPControls
+
         UIView.animate(withDuration: 0.3) {
-            self.httpStatsView.isHidden = self.currentMode != .http && self.currentMode != .webview
-            self.filterButton.isHidden = self.currentMode != .http && self.currentMode != .webview
+            self.view.layoutIfNeeded()
         }
     }
     
@@ -455,13 +380,13 @@ final class NetworkViewController: BaseController, MainFeatureType {
         case .http:
             viewModel.applyFilter(for: .http)
             updateHTTPStatistics()
-            tableView.reloadData()
+            reloadTableView()
         case .websocket:
             loadWebSocketConnections()
         case .webview:
             viewModel.applyFilter(for: .webview)
             updateHTTPStatistics() // WebView requests use HTTP statistics
-            tableView.reloadData()
+            reloadTableView()
         }
     }
     
@@ -469,7 +394,7 @@ final class NetworkViewController: BaseController, MainFeatureType {
     private func loadWebSocketConnections() {
         webSocketConnections = WebSocketDataSource.shared.getConnectionsSortedByActivity()
         applyWebSocketFilter()
-        tableView.reloadData()
+        reloadTableView()
     }
     
     private func applyWebSocketFilter() {
@@ -610,6 +535,7 @@ final class NetworkViewController: BaseController, MainFeatureType {
                     action: #selector(showSessionHistory)
                 )
                 historyButton.tintColor = .systemBlue
+                historyButton.accessibilityLabel = "Session history"
                 rightBarButtons.append(historyButton)
             }
 
@@ -625,6 +551,7 @@ final class NetworkViewController: BaseController, MainFeatureType {
                                     injectionManager.getFailureConfig().isEnabled ||
                                     injectionManager.getRewriteConfig().isEnabled
             injectionButton.tintColor = isInjectionActive ? .systemOrange : .systemGray
+            injectionButton.accessibilityLabel = "Network injection settings"
             rightBarButtons.append(injectionButton)
             
             // Add encryption toggle button
@@ -635,6 +562,9 @@ final class NetworkViewController: BaseController, MainFeatureType {
                 action: #selector(toggleEncryptionDecryption)
             )
             encryptionButton.tintColor = DebugSwift.Network.shared.isDecryptionEnabled ? .systemGreen : .systemGray
+            encryptionButton.accessibilityLabel = DebugSwift.Network.shared.isDecryptionEnabled
+                ? "Disable response decryption"
+                : "Enable response decryption"
             rightBarButtons.append(encryptionButton)
             
             // Add threshold button
@@ -645,6 +575,7 @@ final class NetworkViewController: BaseController, MainFeatureType {
                 action: #selector(showRequestThreshold)
             )
             thresholdButton.tintColor = .systemBlue
+            thresholdButton.accessibilityLabel = "Request threshold settings"
             rightBarButtons.append(thresholdButton)
             
             // Add delete button if there are models
@@ -656,6 +587,7 @@ final class NetworkViewController: BaseController, MainFeatureType {
                     action: #selector(showDeleteAlert)
                 )
                 deleteButton.tintColor = .systemRed
+                deleteButton.accessibilityLabel = "Clear captured requests"
                 rightBarButtons.append(deleteButton)
             }
             
@@ -669,6 +601,7 @@ final class NetworkViewController: BaseController, MainFeatureType {
                     action: #selector(showWebSocketClearAlert)
                 )
                 clearButton.tintColor = .systemRed
+                clearButton.accessibilityLabel = "Clear WebSocket connections"
                 rightBarButtons.append(clearButton)
             }
             
@@ -680,6 +613,7 @@ final class NetworkViewController: BaseController, MainFeatureType {
                 action: #selector(refreshWebSocketConnections)
             )
             refreshButton.tintColor = .systemBlue
+            refreshButton.accessibilityLabel = "Refresh WebSocket connections"
             rightBarButtons.append(refreshButton)
         }
         
@@ -716,7 +650,7 @@ final class NetworkViewController: BaseController, MainFeatureType {
 
     private func clearAction() {
         viewModel.handleClearAction(for: currentMode)
-        tableView.reloadData()
+        reloadTableView()
     }
 
     @objc private func showRequestThreshold() {
@@ -794,7 +728,7 @@ extension NetworkViewController: UISearchResultsUpdating {
             applyWebSocketFilter()
         }
         
-        tableView.reloadData()
+        reloadTableView()
     }
 }
 
@@ -818,7 +752,7 @@ extension NetworkViewController: UISearchBarDelegate {
             applyWebSocketFilter()
         }
         
-        tableView.reloadData()
+        reloadTableView()
     }
     
     func searchBarSearchButtonClicked(_ searchBar: UISearchBar) {
@@ -838,13 +772,14 @@ extension NetworkViewController: UISearchBarDelegate {
             applyWebSocketFilter()
         }
         
-        tableView.reloadData()
+        reloadTableView()
     }
 }
 
 extension NetworkViewController: UITableViewDelegate, UITableViewDataSource {
     private func setupTableView() {
         view.addSubview(tableView)
+        DebugSwiftTheme.apply(to: tableView)
         tableView.delegate = self
         tableView.dataSource = self
         tableView.register(
@@ -857,12 +792,76 @@ extension NetworkViewController: UITableViewDelegate, UITableViewDataSource {
         )
 
         // Configure constraints for the tableView - account for segmented control and stats
+        let statsConstraint = tableView.topAnchor.constraint(
+            equalTo: statsHeaderView.bottomAnchor,
+            constant: 8
+        )
+        let segmentedConstraint = tableView.topAnchor.constraint(
+            equalTo: segmentedControl.bottomAnchor,
+            constant: 8
+        )
+        tableTopToStatsConstraint = statsConstraint
+        tableTopToSegmentConstraint = segmentedConstraint
+        segmentedConstraint.isActive = false
+
         NSLayoutConstraint.activate([
-            tableView.topAnchor.constraint(equalTo: httpStatsView.bottomAnchor, constant: 8),
+            statsConstraint,
             tableView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
             tableView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
         ])
+    }
+
+    private func reloadTableView() {
+        tableView.reloadData()
+        updateEmptyState()
+    }
+
+    private func updateEmptyState() {
+        let count: Int
+        let hasSearch = !(searchController.searchBar.text ?? "").isEmpty
+
+        switch currentMode {
+        case .http, .webview:
+            count = viewModel.models.count
+        case .websocket:
+            count = filteredWebSocketConnections.count
+        }
+
+        guard count == 0 else {
+            tableView.backgroundView = nil
+            tableView.separatorStyle = .singleLine
+            return
+        }
+
+        tableView.separatorStyle = .none
+        switch currentMode {
+        case .http:
+            emptyStateView.configure(
+                symbol: hasSearch || currentFilter.isActive ? "magnifyingglass" : "network",
+                title: hasSearch || currentFilter.isActive ? "No matching requests" : "No requests yet",
+                message: hasSearch || currentFilter.isActive
+                    ? "Change the search or filters to see more results."
+                    : "Captured network traffic will appear here."
+            )
+        case .webview:
+            emptyStateView.configure(
+                symbol: hasSearch ? "magnifyingglass" : "safari",
+                title: hasSearch ? "No matching requests" : "No WebView requests yet",
+                message: hasSearch
+                    ? "Try a different URL or search term."
+                    : "Requests made by embedded web views will appear here."
+            )
+        case .websocket:
+            emptyStateView.configure(
+                symbol: hasSearch ? "magnifyingglass" : "point.3.connected.trianglepath.dotted",
+                title: hasSearch ? "No matching connections" : "No WebSocket connections yet",
+                message: hasSearch
+                    ? "Try another connection name or URL."
+                    : "Active and recent connections will appear here."
+            )
+        }
+        tableView.backgroundView = emptyStateView
     }
 
     // MARK: - UITableViewDataSource

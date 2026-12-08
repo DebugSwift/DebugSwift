@@ -20,7 +20,7 @@ final class NetworkViewControllerDetail: BaseTableController {
 
     init(model: HttpModel) {
         self.model = model
-        super.init()
+        super.init(style: .plain)
         self.sections = DetailSection.buildSections(from: model)
         self.filteredSections = self.sections
         setup()
@@ -35,46 +35,40 @@ final class NetworkViewControllerDetail: BaseTableController {
 
     private func setupNavigation() {
         title = "Request Details"
-        navigationItem.rightBarButtonItems = [
-            UIBarButtonItem(
-                image: injectionSymbolImage(),
-                style: .plain,
-                target: self,
-                action: #selector(configureInjectionForEndpoint)
-            ),
-            UIBarButtonItem(
-                image: UIImage(systemName: "square.and.arrow.up"),
-                style: .plain,
-                target: self,
-                action: #selector(shareButtonTapped)
-            ),
-            UIBarButtonItem(
-                image: UIImage(systemName: "doc.on.doc"),
-                style: .plain,
-                target: self,
-                action: #selector(copyButtonTapped)
-            ),
-            UIBarButtonItem(
-                title: "cURL",
-                style: .plain,
-                target: self,
-                action: #selector(copyCurlButtonTapped)
-            ),
-            UIBarButtonItem(
-                image: UIImage(systemName: "arrow.clockwise"),
-                style: .plain,
-                target: self,
-                action: #selector(replayButtonTapped)
-            )
-        ]
+        let actionsButton = UIBarButtonItem(
+            image: UIImage(systemName: "ellipsis.circle"),
+            style: .plain,
+            target: self,
+            action: #selector(showRequestActions)
+        )
+        actionsButton.accessibilityLabel = "Request actions"
+        navigationItem.rightBarButtonItem = actionsButton
     }
 
-    private func injectionSymbolImage() -> UIImage? {
-        if #available(iOS 16.0, *) {
-            return UIImage(systemName: "syringe")
+    @objc private func showRequestActions() {
+        let sheet = UIAlertController(title: "Request Actions", message: nil, preferredStyle: .actionSheet)
+        sheet.addAction(UIAlertAction(title: "Configure Injection", style: .default) { [weak self] _ in
+            self?.configureInjectionForEndpoint()
+        })
+        sheet.addAction(UIAlertAction(title: "Share Request", style: .default) { [weak self] _ in
+            self?.shareButtonTapped()
+        })
+        sheet.addAction(UIAlertAction(title: "Copy Details", style: .default) { [weak self] _ in
+            self?.copyButtonTapped()
+        })
+        sheet.addAction(UIAlertAction(title: "Copy cURL", style: .default) { [weak self] _ in
+            self?.copyCurlButtonTapped()
+        })
+        sheet.addAction(UIAlertAction(title: "Replay Request", style: .default) { [weak self] _ in
+            self?.replayButtonTapped()
+        })
+        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+
+        if let popover = sheet.popoverPresentationController {
+            popover.barButtonItem = navigationItem.rightBarButtonItem
         }
 
-        return UIImage(systemName: "pencil")
+        present(sheet, animated: true)
     }
     
     @objc private func configureInjectionForEndpoint() {
@@ -256,10 +250,12 @@ final class NetworkViewControllerDetail: BaseTableController {
     private func setupTableView() {
         tableView.delegate = self
         tableView.dataSource = self
+        tableView.rowHeight = UITableView.automaticDimension
+        tableView.estimatedRowHeight = 60
         tableView.register(DetailInfoCell.self, forCellReuseIdentifier: "DetailInfoCell")
         tableView.register(DetailNavigationCell.self, forCellReuseIdentifier: "DetailNavigationCell")
         tableView.separatorStyle = .singleLine
-        tableView.separatorColor = .darkGray
+        tableView.separatorColor = DebugSwiftTheme.Colors.separator
         
         let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress))
         tableView.addGestureRecognizer(longPress)
@@ -312,9 +308,9 @@ final class NetworkViewControllerDetail: BaseTableController {
         case .showRequestBodyRaw:
             showRawBody(model.requestData, title: "Raw Request", headers: model.requestHeaderFields, isRequest: true)
         case .showResponseBody:
-            showBody(model.decryptedResponseData ?? model.responseData, title: model.isEncrypted && model.decryptedResponseData != nil ? "Response Body (Decrypted)" : "Response Body", isRequest: false)
+            showBody(model.decryptedResponseData ?? model.responseData, title: "Response Body", isRequest: false)
         case .showResponseBodyRaw:
-            showRawBody(model.decryptedResponseData ?? model.responseData, title: model.isEncrypted && model.decryptedResponseData != nil ? "Raw Response (Decrypted)" : "Raw Response", headers: model.responseHeaderFields, isRequest: false)
+            showRawBody(model.decryptedResponseData ?? model.responseData, title: "Raw Response", headers: model.responseHeaderFields, isRequest: false)
         case .none:
             break
         }
@@ -935,17 +931,20 @@ final class ReplayResponseViewController: BaseController {
 final class DetailInfoCell: UITableViewCell {
     private let titleLabel: UILabel = {
         let label = UILabel()
-        label.font = .systemFont(ofSize: 12, weight: .regular)
-        label.textColor = .lightGray
+        label.font = .preferredFont(forTextStyle: .caption1)
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = DebugSwiftTheme.Colors.secondaryText
         label.translatesAutoresizingMaskIntoConstraints = false
         return label
     }()
     
     private let valueLabel: UILabel = {
         let label = UILabel()
-        label.font = .systemFont(ofSize: 16, weight: .regular)
-        label.textColor = .white
+        label.font = .preferredFont(forTextStyle: .body)
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = DebugSwiftTheme.Colors.primaryText
         label.numberOfLines = 0
+        label.lineBreakMode = .byWordWrapping
         label.translatesAutoresizingMaskIntoConstraints = false
         return label
     }()
@@ -960,8 +959,8 @@ final class DetailInfoCell: UITableViewCell {
     }
     
     private func setupUI() {
-        backgroundColor = .black
-        contentView.backgroundColor = .black
+        backgroundColor = DebugSwiftTheme.Colors.canvas
+        contentView.backgroundColor = DebugSwiftTheme.Colors.canvas
         selectionStyle = .none
         
         contentView.addSubview(titleLabel)
@@ -981,6 +980,8 @@ final class DetailInfoCell: UITableViewCell {
     
     func configure(title: String, value: String) {
         titleLabel.text = title
+        accessibilityLabel = "\(title), \(value)"
+        accessibilityHint = "Press and hold to copy the value."
         if let font = valueLabel.font,
            let highlighted = JSONHighlighter.attributedStringIfJSON(from: value, font: font, requireContainer: true) {
             valueLabel.attributedText = highlighted
@@ -993,23 +994,27 @@ final class DetailInfoCell: UITableViewCell {
 final class DetailNavigationCell: UITableViewCell {
     private let titleLabel: UILabel = {
         let label = UILabel()
-        label.font = .systemFont(ofSize: 16, weight: .regular)
-        label.textColor = .white
+        label.font = .preferredFont(forTextStyle: .body)
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = DebugSwiftTheme.Colors.primaryText
+        label.numberOfLines = 0
+        label.lineBreakMode = .byWordWrapping
         label.translatesAutoresizingMaskIntoConstraints = false
         return label
     }()
     
     private let badgeLabel: UILabel = {
         let label = UILabel()
-        label.font = .systemFont(ofSize: 14, weight: .medium)
-        label.textColor = .lightGray
+        label.font = .preferredFont(forTextStyle: .subheadline)
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = DebugSwiftTheme.Colors.secondaryText
         label.translatesAutoresizingMaskIntoConstraints = false
         return label
     }()
     
     private let chevronImageView: UIImageView = {
         let imageView = UIImageView(image: UIImage(systemName: "chevron.right"))
-        imageView.tintColor = .lightGray
+        imageView.tintColor = DebugSwiftTheme.Colors.tertiaryText
         imageView.translatesAutoresizingMaskIntoConstraints = false
         imageView.contentMode = .scaleAspectFit
         return imageView
@@ -1025,8 +1030,8 @@ final class DetailNavigationCell: UITableViewCell {
     }
     
     private func setupUI() {
-        backgroundColor = .black
-        contentView.backgroundColor = .black
+        backgroundColor = DebugSwiftTheme.Colors.canvas
+        contentView.backgroundColor = DebugSwiftTheme.Colors.canvas
         accessoryType = .none
         
         contentView.addSubview(titleLabel)
@@ -1036,6 +1041,7 @@ final class DetailNavigationCell: UITableViewCell {
         NSLayoutConstraint.activate([
             titleLabel.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
             titleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: badgeLabel.leadingAnchor, constant: -8),
             
             chevronImageView.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
             chevronImageView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
@@ -1045,7 +1051,7 @@ final class DetailNavigationCell: UITableViewCell {
             badgeLabel.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
             badgeLabel.trailingAnchor.constraint(equalTo: chevronImageView.leadingAnchor, constant: -8),
             
-            contentView.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+            contentView.heightAnchor.constraint(greaterThanOrEqualToConstant: 52)
         ])
     }
     
@@ -1053,6 +1059,9 @@ final class DetailNavigationCell: UITableViewCell {
         titleLabel.text = title
         badgeLabel.text = badge
         badgeLabel.isHidden = badge == nil
+        accessibilityLabel = badge.map { "\(title), \($0) items" } ?? title
+        accessibilityHint = "Opens \(title.lowercased())."
+        accessibilityTraits = .button
     }
 }
 

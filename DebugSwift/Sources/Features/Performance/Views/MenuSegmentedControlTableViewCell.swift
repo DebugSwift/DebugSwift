@@ -23,6 +23,7 @@ final class MenuSegmentedControlTableViewCell: UITableViewCell {
         let segmentedControl = UISegmentedControl()
         segmentedControl.isUserInteractionEnabled = true
         segmentedControl.translatesAutoresizingMaskIntoConstraints = false
+        DebugSwiftTheme.apply(to: segmentedControl)
         segmentedControl.addTarget(
             self, action: #selector(segmentedControlValueChanged(_:)), for: .valueChanged
         )
@@ -43,8 +44,8 @@ final class MenuSegmentedControlTableViewCell: UITableViewCell {
     func setupViews() {
         selectionStyle = .none
         contentView.addSubview(segmentedControl)
-        contentView.backgroundColor = UIColor.black
-        backgroundColor = UIColor.black
+        contentView.backgroundColor = DebugSwiftTheme.Colors.canvas
+        backgroundColor = DebugSwiftTheme.Colors.canvas
         NSLayoutConstraint.activate([
             segmentedControl.leadingAnchor.constraint(
                 equalTo: safeAreaLayoutGuide.leadingAnchor, constant: 16

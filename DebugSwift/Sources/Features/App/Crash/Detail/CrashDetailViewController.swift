@@ -9,11 +9,8 @@ import UIKit
 
 final class CrashDetailViewController: BaseController {
     private let tableView: UITableView = {
-        let tableView = UITableView()
+        let tableView = UITableView(frame: .zero, style: .plain)
         tableView.translatesAutoresizingMaskIntoConstraints = false
-        tableView.backgroundColor = UIColor.black
-        tableView.separatorColor = .darkGray
-
         return tableView
     }()
 
@@ -33,20 +30,24 @@ final class CrashDetailViewController: BaseController {
     }
 
     private func setupTable() {
+        DebugSwiftTheme.apply(to: tableView)
+        tableView.separatorStyle = .none
+        tableView.rowHeight = UITableView.automaticDimension
+        tableView.estimatedRowHeight = 76
+        tableView.estimatedSectionHeaderHeight = 48
+        tableView.sectionHeaderHeight = UITableView.automaticDimension
         tableView.delegate = self
         tableView.dataSource = self
 
+        tableView.register(CrashDetailValueCell.self, forCellReuseIdentifier: CrashDetailValueCell.identifier)
+        tableView.register(DebugSwiftFeatureCardCell.self, forCellReuseIdentifier: DebugSwiftFeatureCardCell.identifier)
+        tableView.register(CrashStackFrameCell.self, forCellReuseIdentifier: CrashStackFrameCell.identifier)
         tableView.register(
-            UITableViewCell.self,
-            forCellReuseIdentifier: .cell
+            CrashDetailSectionHeaderView.self,
+            forHeaderFooterViewReuseIdentifier: CrashDetailSectionHeaderView.identifier
         )
 
-        tableView.register(
-            MenuSwitchTableViewCell.self,
-            forCellReuseIdentifier: MenuSwitchTableViewCell.identifier
-        )
-
-        view.backgroundColor = UIColor.black
+        view.backgroundColor = DebugSwiftTheme.Colors.canvas
         view.addSubview(tableView)
 
         NSLayoutConstraint.activate([
@@ -70,7 +71,7 @@ final class CrashDetailViewController: BaseController {
     }
 
     private func setupTabBar() {
-        title = viewModel.data.type.rawValue
+        title = viewModel.data.type.displayName
     }
 
     private func setupShare() {
@@ -167,69 +168,154 @@ extension CrashDetailViewController: UITableViewDataSource, UITableViewDelegate 
     }
 
     func tableView(
-        _: UITableView,
-        heightForHeaderInSection _: Int
-    ) -> CGFloat {
-        20.0
-    }
-
-    func tableView(
         _ tableView: UITableView,
         cellForRowAt indexPath: IndexPath
     ) -> UITableViewCell {
         let feature = Features(rawValue: indexPath.section)
+        guard let data = viewModel.dataSourceForItem(indexPath) else { return UITableViewCell() }
 
-        let data = viewModel.dataSourceForItem(indexPath)
-        let cell = tableView.dequeueReusableCell(
-            withIdentifier: .cell,
-            for: indexPath
-        )
-        cell.setup(
-            title: data?.title ?? "",
-            subtitle: feature != .details ? data?.detail : nil,
-            description: feature == .details ? data?.detail : nil,
-            image: feature == .context ? .named("chevron.right", default: ">") : nil,
-            scale: feature == .stackTrace ? 0.7 : 1
-        )
-        return cell
+        switch feature {
+        case .details:
+            let cell = tableView.dequeueReusableCell(
+                withIdentifier: CrashDetailValueCell.identifier,
+                for: indexPath
+            ) as! CrashDetailValueCell
+            let displayData = detailDisplayData(at: indexPath.row, info: data)
+            cell.configure(
+                title: displayData.title,
+                value: displayData.value,
+                accessibilityIdentifier: "DebugSwift.crash.detail.\(indexPath.row)"
+            )
+            return cell
+
+        case .context:
+            let cell = tableView.dequeueReusableCell(
+                withIdentifier: DebugSwiftFeatureCardCell.identifier,
+                for: indexPath
+            ) as! DebugSwiftFeatureCardCell
+            let appearance = contextAppearance(for: data.title)
+            cell.configure(
+                title: data.title,
+                subtitle: data.detail,
+                symbolName: appearance.symbolName,
+                symbolColor: appearance.symbolColor,
+                isOn: nil,
+                accessibilityIdentifier: "DebugSwift.crash.context.\(indexPath.row)"
+            )
+            return cell
+
+        case .stackTrace:
+            let cell = tableView.dequeueReusableCell(
+                withIdentifier: CrashStackFrameCell.identifier,
+                for: indexPath
+            ) as! CrashStackFrameCell
+            let frame = parsedFrame(data.title, row: indexPath.row)
+            cell.configure(
+                frameNumber: frame.number,
+                totalFrames: frame.total,
+                symbol: frame.symbol,
+                detail: data.detail,
+                accessibilityIdentifier: "DebugSwift.crash.frame.\(indexPath.row)"
+            )
+            return cell
+
+        case nil:
+            return UITableViewCell()
+        }
     }
 
-    func tableView(_: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
-        Features(rawValue: indexPath.section)?.heightForRow ?? .zero
+    func tableView(_: UITableView, heightForRowAt _: IndexPath) -> CGFloat {
+        UITableView.automaticDimension
     }
 
-    func tableView(_: UITableView, titleForHeaderInSection section: Int) -> String? {
-        Features(rawValue: section)?.title
+    func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
+        guard
+            let feature = Features(rawValue: section),
+            viewModel.numberOfItems(section: section) > 0,
+            let header = tableView.dequeueReusableHeaderFooterView(
+                withIdentifier: CrashDetailSectionHeaderView.identifier
+            ) as? CrashDetailSectionHeaderView
+        else {
+            return nil
+        }
+
+        header.configure(title: feature.title, count: viewModel.numberOfItems(section: section))
+        return header
+    }
+
+    func tableView(_: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
+        viewModel.numberOfItems(section: section) > 0 ? UITableView.automaticDimension : .leastNormalMagnitude
     }
 
     func tableView(_: UITableView, viewForFooterInSection _: Int) -> UIView? {
         .init()
     }
 
-    func tableView(_: UITableView, heightForFooterInSection _: Int) -> CGFloat {
-        20
+    func tableView(_: UITableView, heightForFooterInSection section: Int) -> CGFloat {
+        viewModel.numberOfItems(section: section) > 0 ? 12 : .leastNormalMagnitude
     }
 
     func tableView(_: UITableView, didSelectRowAt indexPath: IndexPath) {
         guard Features(rawValue: indexPath.section) == .context else { return }
 
-        if
-            indexPath.row == .zero,
-            let image = viewModel.data.context.uiImage {
+        guard viewModel.contexts.indices.contains(indexPath.row) else { return }
+        let context = viewModel.contexts[indexPath.row]
+
+        if context.title == "Snapshot", let image = viewModel.data.context.uiImage {
             let controller = SnapshotViewController(image: image)
             navigationController?.pushViewController(controller, animated: true)
-        } else {
-            let output: String
-
-            if indexPath.row == 1, !viewModel.data.context.consoleOutput.isEmpty {
-                output = viewModel.data.context.consoleOutput
-            } else {
-                output = viewModel.data.context.errorOutput
-            }
-
-            let controller = LogsViewController(text: output)
+        } else if context.title == "Prints / NSLog" {
+            let controller = LogsViewController(
+                text: viewModel.data.context.consoleOutput,
+                title: context.title
+            )
+            navigationController?.pushViewController(controller, animated: true)
+        } else if context.title == "Error Log" {
+            let controller = LogsViewController(
+                text: viewModel.data.context.errorOutput,
+                title: context.title
+            )
             navigationController?.pushViewController(controller, animated: true)
         }
+    }
+
+    private func detailDisplayData(at row: Int, info: UserInfo.Info) -> (title: String, value: String) {
+        if row == 0 {
+            return ("Crash type", viewModel.data.type.displayName)
+        }
+
+        if row == viewModel.details.count - 1, info.title == "Error" {
+            return ("Exception", info.detail)
+        }
+
+        let title = info.title.trimmingCharacters(in: CharacterSet(charactersIn: ":"))
+        return (title, info.detail)
+    }
+
+    private func contextAppearance(for title: String) -> (symbolName: String, symbolColor: UIColor) {
+        switch title {
+        case "Snapshot": return ("camera.fill", .systemIndigo)
+        case "Prints / NSLog": return ("text.alignleft", .systemBlue)
+        default: return ("exclamationmark.bubble.fill", .systemRed)
+        }
+    }
+
+    private func parsedFrame(_ title: String, row: Int) -> (number: Int, total: Int, symbol: String) {
+        guard
+            title.hasPrefix("[CallStack:"),
+            let closingBracket = title.firstIndex(of: "]")
+        else {
+            let count = viewModel.data.traces.count
+            return (max(count - row, 1), max(count, 1), title)
+        }
+
+        let metadataStart = title.index(title.startIndex, offsetBy: "[CallStack:".count)
+        let metadata = title[metadataStart..<closingBracket].split(separator: "/")
+        let number = metadata.first.flatMap { Int($0) } ?? max(viewModel.data.traces.count - row, 1)
+        let total = metadata.dropFirst().first.flatMap { Int($0) } ?? max(viewModel.data.traces.count, 1)
+        let symbolStart = title.index(after: closingBracket)
+        let symbol = title[symbolStart...].trimmingCharacters(in: .whitespacesAndNewlines)
+        return (number, total, symbol.isEmpty ? title : symbol)
     }
 }
 
@@ -250,16 +336,14 @@ extension CrashDetailViewController {
                 return "Stack Trace"
             }
         }
+    }
+}
 
-        var heightForRow: CGFloat {
-            switch self {
-            case .details:
-                return -1 // UITableView interprets -1 as automatic dimension
-            case .context:
-                return 80
-            case .stackTrace:
-                return -1 // UITableView interprets -1 as automatic dimension
-            }
+private extension CrashType {
+    var displayName: String {
+        switch self {
+        case .nsexception: return "NSException"
+        case .signal: return "Signal"
         }
     }
 }

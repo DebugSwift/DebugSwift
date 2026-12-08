@@ -28,11 +28,29 @@ class TabBarControllerTests: XCTestCase {
         window = nil
     }
 
+    @MainActor
     func testTabBarConfiguration() {
         // Test that the TabBar is properly configured.
         XCTAssertNotNil(tabBarController.tabBar)
-        XCTAssertEqual(tabBarController.tabBar.tintColor, UIColor.white)
-        XCTAssertEqual(tabBarController.tabBar.unselectedItemTintColor, .gray)
+        XCTAssertEqual(tabBarController.tabBar.tintColor, DebugSwiftTheme.Colors.primaryText)
+        XCTAssertEqual(tabBarController.tabBar.unselectedItemTintColor, DebugSwiftTheme.Colors.secondaryText)
+        let shadowColor = tabBarController.tabBar.standardAppearance.shadowColor
+        XCTAssertTrue(shadowColor == nil || shadowColor?.cgColor.alpha == 0)
+    }
+
+    @MainActor
+    func testTabBarRespondsToOneHundredSelectionChanges() {
+        let tabCount = tabBarController.viewControllers?.count ?? 0
+        guard tabCount > 0 else {
+            XCTFail("The tab bar should contain at least one feature")
+            return
+        }
+
+        for interaction in 0..<100 {
+            let selectedIndex = interaction % tabCount
+            tabBarController.selectedIndex = selectedIndex
+            XCTAssertEqual(tabBarController.selectedIndex, selectedIndex)
+        }
     }
 
     @MainActor
@@ -49,12 +67,42 @@ class TabBarControllerTests: XCTestCase {
         }
     }
 
+    @MainActor
     func testNavigationItemConfigured() {
-        // Test if the navigation item is configured properly
-        XCTAssertTrue(tabBarController.navigationItem.hidesBackButton)
+        let rootControllers = tabBarController.viewControllers?.compactMap {
+            ($0 as? UINavigationController)?.viewControllers.first
+        }
 
-        let barButton = tabBarController.navigationItem.rightBarButtonItem
-        XCTAssertNotNil(barButton)
-        XCTAssertEqual(barButton?.tintColor, UIColor.white)
+        XCTAssertEqual(rootControllers?.count, tabBarController.viewControllers?.count)
+        XCTAssertTrue(rootControllers?.allSatisfy { controller in
+            controller.navigationItem.leftBarButtonItem?.accessibilityLabel == "Close DebugSwift"
+        } == true)
+        XCTAssertTrue(rootControllers?.allSatisfy { controller in
+            controller.tabBarItem.accessibilityIdentifier?.hasPrefix("DebugSwift.tab.") == true
+        } == true)
+        XCTAssertTrue(rootControllers?.allSatisfy { controller in
+            controller.navigationItem.largeTitleDisplayMode == .never
+        } == true)
+        XCTAssertTrue(tabBarController.viewControllers?.allSatisfy { controller in
+            (controller as? UINavigationController)?.navigationBar.prefersLargeTitles == false
+        } == true)
     }
+
+    @MainActor
+    func testPrimaryListsUseFullWidthTableStyle() {
+        let controllers: [UIViewController] = [
+            AppViewController(),
+            InterfaceViewController(),
+            ResourcesViewController(),
+            PerformanceViewController()
+        ]
+
+        for controller in controllers {
+            controller.loadViewIfNeeded()
+            let tableView = (controller as? UITableViewController)?.tableView
+                ?? controller.view.subviews.compactMap { $0 as? UITableView }.first
+            XCTAssertEqual(tableView?.style, .plain, controller.title ?? "Primary tab")
+        }
+    }
+
 }

@@ -37,6 +37,10 @@ final class DiskDebugController: BaseTableController {
             MenuSwitchTableViewCell.self,
             forCellReuseIdentifier: MenuSwitchTableViewCell.identifier
         )
+        tableView.register(
+            OpenFileDescriptorCell.self,
+            forCellReuseIdentifier: OpenFileDescriptorCell.identifier
+        )
         tableView.backgroundColor = .black
         view.backgroundColor = .black
 
@@ -180,22 +184,13 @@ final class DiskDebugController: BaseTableController {
     }
 
     private func openFileCell(at row: Int) -> UITableViewCell {
-        let cell = UITableViewCell(style: .subtitle, reuseIdentifier: "OpenFileCell")
-        cell.backgroundColor = .black
-        cell.selectionStyle = .none
-
-        guard row < ioMonitor.openFiles.count else { return cell }
-        let file = ioMonitor.openFiles[row]
-
-        cell.textLabel?.text = "fd \(file.descriptor) [\(file.fileType.rawValue)]"
-        cell.textLabel?.font = .monospacedSystemFont(ofSize: 12, weight: .medium)
-        cell.textLabel?.textColor = fileTypeColor(file.fileType)
-
-        cell.detailTextLabel?.text = file.path
-        cell.detailTextLabel?.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
-        cell.detailTextLabel?.textColor = .gray
-        cell.detailTextLabel?.lineBreakMode = .byTruncatingMiddle
-
+        let indexPath = IndexPath(row: row, section: Section.openFiles.rawValue)
+        let cell = tableView.dequeueReusableCell(
+            withIdentifier: OpenFileDescriptorCell.identifier,
+            for: indexPath
+        ) as! OpenFileDescriptorCell
+        guard ioMonitor.openFiles.indices.contains(row) else { return cell }
+        cell.configure(with: ioMonitor.openFiles[row])
         return cell
     }
 
@@ -215,13 +210,6 @@ final class DiskDebugController: BaseTableController {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
-    private func fileTypeColor(_ type: OpenFileDescriptor.FileType) -> UIColor {
-        switch type {
-        case .readOnly: return .systemGreen
-        case .writeOnly: return .systemRed
-        case .readWrite: return .systemYellow
-        }
-    }
 }
 
 // MARK: - MenuSwitchTableViewCellDelegate

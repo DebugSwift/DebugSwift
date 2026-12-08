@@ -342,7 +342,7 @@ class ThreadViolationCell: UITableViewCell {
     
     private func setupUI() {
         backgroundColor = .clear
-        selectionStyle = .gray
+        selectionStyle = .none
         
         let contentStack = UIStackView(arrangedSubviews: [methodLabel, classLabel, threadLabel])
         contentStack.axis = .vertical

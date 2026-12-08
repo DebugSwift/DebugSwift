@@ -415,7 +415,7 @@ final class AttributeCell: UITableViewCell {
         
         if isEditMode {
             accessoryType = .disclosureIndicator
-            selectionStyle = .default
+            selectionStyle = .none
         } else {
             accessoryType = .none
             selectionStyle = .none

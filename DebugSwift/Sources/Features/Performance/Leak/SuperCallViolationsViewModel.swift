@@ -15,13 +15,15 @@ final class SuperCallViolationsViewModel: NSObject, ResourcesGenericListViewMode
 
     private var filteredInfo = [SuperCallViolation]()
 
+    var onShowDetail: ((SuperCallViolation) -> Void)?
+
     // MARK: - ViewModel
 
     var isSearchActivated = false
     var reloadData: (() -> Void)?
 
     var isDeleteEnable: Bool { false }
-    var isCustomActionEnable: Bool { false }
+    var isCustomActionEnable: Bool { true }
 
     func viewTitle() -> String { "\(data.count) Super Call Violations" }
 
@@ -37,6 +39,12 @@ final class SuperCallViolationsViewModel: NSObject, ResourcesGenericListViewMode
             value: "Revealed by \(violation.revealedBy)()",
             actionImage: .named("chevron.right", default: "Action")
         )
+    }
+
+    func didTapItem(index: Int) {
+        let items = isSearchActivated ? filteredInfo : data
+        guard items.indices.contains(index) else { return }
+        onShowDetail?(items[index])
     }
 
     func handleClearAction() {
