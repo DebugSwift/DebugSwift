@@ -70,11 +70,7 @@ final class HttpDatasource: @unchecked Sendable {
             summary: "\(model.method ?? "GET") \(model.url?.path ?? model.url?.host ?? "unknown")"
         ))
 
-#if canImport(SwiftData)
-        if #available(iOS 17.0, *) {
-            NetworkSessionPersistenceManager.enqueuePersist(from: model)
-        }
-#endif
+        NetworkSessionPersistenceManager.enqueuePersist(from: model)
         return true
     }
 

@@ -640,7 +640,7 @@ DebugSwift.SwiftUIRender.shared.clearPersistentOverlays()
 
 ### Network Session History (Beta)
 
-⚠️ **Beta Feature**: Network session history is experimental, requires iOS 17 or later, and must be enabled explicitly.
+⚠️ **Beta Feature**: Network session history is experimental and must be enabled explicitly. It uses SQLite starting with iOS 13.
 
 ```swift
 debugSwift.setup(enableBetaFeatures: [.networkSessionPersistence])

@@ -7,15 +7,13 @@
 
 import UIKit
 
-#if canImport(SwiftData)
-import SwiftData
-
-@available(iOS 17.0, *)
 @MainActor
 final class NetworkSessionHistoryViewController: BaseController {
     private var sessions: [NetworkSessionPersistenceManager.SessionRecord] = []
     private var activeSessionID: UUID?
     private var isLoading = false
+    private var loadTask: Task<Void, Never>?
+
     private var retentionInfoText: String {
         let days = NetworkSessionPersistenceManager.retentionDaysPreference
         return "Session history only preserves the last \(days) day\(days == 1 ? "" : "s") of data."
@@ -26,7 +24,6 @@ final class NetworkSessionHistoryViewController: BaseController {
         tableView.translatesAutoresizingMaskIntoConstraints = false
         tableView.dataSource = self
         tableView.delegate = self
-        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "NetworkSessionCell")
         return tableView
     }()
 
@@ -36,13 +33,16 @@ final class NetworkSessionHistoryViewController: BaseController {
         message: retentionInfoText
     )
 
+    deinit {
+        loadTask?.cancel()
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         navigationItem.largeTitleDisplayMode = .never
         title = "Session History"
         setupViews()
         setupNavigationItems()
-        loadSessions()
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -74,17 +74,29 @@ final class NetworkSessionHistoryViewController: BaseController {
     }
 
     private func loadSessions() {
+        loadTask?.cancel()
         isLoading = true
         updateNavigationItems()
-        Task { @MainActor in
+
+        loadTask = Task { @MainActor [weak self] in
+            guard let self else { return }
             async let loadedSessions = NetworkSessionPersistenceManager.shared.fetchSessions()
             async let loadedActiveSessionID = NetworkSessionPersistenceManager.shared.activeSessionID()
-            sessions = await loadedSessions
-            activeSessionID = await loadedActiveSessionID
-            isLoading = false
-            tableView.reloadData()
-            updateEmptyState()
-            updateNavigationItems()
+            do {
+                let fetchedSessions = try await loadedSessions
+                let fetchedActiveSessionID = await loadedActiveSessionID
+                guard !Task.isCancelled else { return }
+
+                self.sessions = fetchedSessions
+                self.activeSessionID = fetchedActiveSessionID
+                self.isLoading = false
+                self.tableView.reloadData()
+                self.updateEmptyState()
+                self.updateNavigationItems()
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.showHistoryError(error, title: "Couldn’t Load Sessions")
+            }
         }
     }
 
@@ -145,38 +157,65 @@ final class NetworkSessionHistoryViewController: BaseController {
     }
 
     private func clearAllSessions() {
+        loadTask?.cancel()
         isLoading = true
         updateNavigationItems()
-        Task { @MainActor in
-            await NetworkSessionPersistenceManager.shared.deleteAllSessions()
-            loadSessions()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await NetworkSessionPersistenceManager.shared.deleteAllSessions()
+                self.loadSessions()
+            } catch {
+                self.showHistoryError(error, title: "Couldn’t Clear Sessions")
+            }
         }
     }
 
     private func deleteSession(at indexPath: IndexPath) {
-        let session = sessions[indexPath.row]
+        guard indexPath.row >= 0, indexPath.row < sessions.count else { return }
+        let sessionID = sessions[indexPath.row].id
         isLoading = true
         updateNavigationItems()
 
-        Task { @MainActor in
-            await NetworkSessionPersistenceManager.shared.deleteSession(id: session.id)
-            if activeSessionID == session.id {
-                activeSessionID = nil
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await NetworkSessionPersistenceManager.shared.deleteSession(id: sessionID)
+            } catch {
+                self.showHistoryError(error, title: "Couldn’t Delete Session")
+                return
             }
-            sessions.remove(at: indexPath.row)
-            isLoading = false
-            if sessions.count == 1 {
-                tableView.reloadData()
+            if self.activeSessionID == sessionID {
+                self.activeSessionID = nil
+            }
+
+            if let currentIndex = self.sessions.firstIndex(where: { $0.id == sessionID }) {
+                self.sessions.remove(at: currentIndex)
+                if self.sessions.isEmpty {
+                    self.tableView.reloadData()
+                } else {
+                    self.tableView.deleteRows(at: [IndexPath(row: currentIndex, section: 0)], with: .automatic)
+                }
             } else {
-                tableView.deleteRows(at: [indexPath], with: .automatic)
+                self.tableView.reloadData()
             }
-            updateEmptyState()
-            updateNavigationItems()
+
+            self.isLoading = false
+            self.updateEmptyState()
+            self.updateNavigationItems()
         }
+    }
+
+    private func showHistoryError(_ error: Error, title: String) {
+        Debug.print("DebugSwift network session history: \(error)")
+        isLoading = false
+        updateNavigationItems()
+        let alert = UIAlertController(title: title, message: "Session history is unavailable. Try again.", preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        present(alert, animated: true)
     }
 }
 
-@available(iOS 17.0, *)
 extension NetworkSessionHistoryViewController: UITableViewDataSource, UITableViewDelegate {
     func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         sessions.isEmpty ? nil : retentionInfoText
@@ -188,19 +227,26 @@ extension NetworkSessionHistoryViewController: UITableViewDataSource, UITableVie
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let session = sessions[indexPath.row]
-        let cell = tableView.dequeueReusableCell(withIdentifier: "NetworkSessionCell", for: indexPath)
+        let cell = tableView.dequeueReusableCell(withIdentifier: "NetworkSessionCell")
+            ?? UITableViewCell(style: .subtitle, reuseIdentifier: "NetworkSessionCell")
 
-        var content = cell.defaultContentConfiguration()
-        content.text = DateFormatter.networkSessionCellTitleFormatter.string(from: session.startedAt)
-        content.secondaryText = sessionSubtitle(session)
-        content.textProperties.color = DebugSwiftTheme.Colors.primaryText
-        content.secondaryTextProperties.color = DebugSwiftTheme.Colors.secondaryText
-        content.secondaryTextProperties.numberOfLines = 2
+        let titleText = DateFormatter.networkSessionCellTitleFormatter.string(from: session.startedAt)
+        let subtitleText = sessionSubtitle(session)
+
+        cell.textLabel?.text = titleText
+        cell.textLabel?.font = DebugSwiftTheme.Typography.body
+        cell.textLabel?.adjustsFontForContentSizeCategory = true
+        cell.textLabel?.textColor = DebugSwiftTheme.Colors.primaryText
+
+        cell.detailTextLabel?.text = subtitleText
+        cell.detailTextLabel?.font = DebugSwiftTheme.Typography.footnote
+        cell.detailTextLabel?.adjustsFontForContentSizeCategory = true
+        cell.detailTextLabel?.textColor = DebugSwiftTheme.Colors.secondaryText
+        cell.detailTextLabel?.numberOfLines = 2
 
         cell.backgroundColor = DebugSwiftTheme.Colors.canvas
-        cell.accessibilityLabel = "\(content.text ?? "Session"), \(content.secondaryText ?? "")"
+        cell.accessibilityLabel = "\(titleText), \(subtitleText)"
         cell.accessibilityTraits = .button
-        cell.contentConfiguration = content
         cell.accessoryType = .disclosureIndicator
         return cell
     }
@@ -246,4 +292,3 @@ private extension DateFormatter {
         return formatter
     }()
 }
-#endif

@@ -8,18 +8,19 @@
 import Foundation
 import UIKit
 
-#if canImport(SwiftData)
-import SwiftData
-
-@available(iOS 17.0, *)
 @MainActor
 final class NetworkSessionRequestListViewModel {
     let sessionID: UUID
-    private(set) var requests: [NetworkSessionPersistenceManager.RequestRecord] = []
-    private(set) var filteredRequests: [NetworkSessionPersistenceManager.RequestRecord] = []
+
+    private var allRequests: [NetworkSessionPersistenceManager.RequestSummary] = []
+    private(set) var filteredRequests: [NetworkSessionPersistenceManager.RequestSummary] = []
 
     init(sessionID: UUID) {
         self.sessionID = sessionID
+    }
+
+    var totalRequestsCount: Int {
+        allRequests.count
     }
 
     var numberOfRequests: Int {
@@ -30,56 +31,82 @@ final class NetworkSessionRequestListViewModel {
         filteredRequests.isEmpty
     }
 
-    var totalRequestsCount: Int {
-        requests.count
+    private func requestSummary(at index: Int) -> NetworkSessionPersistenceManager.RequestSummary? {
+        guard index >= 0, index < filteredRequests.count else { return nil }
+        return filteredRequests[index]
     }
 
-    func request(at index: Int) -> NetworkSessionPersistenceManager.RequestRecord {
-        filteredRequests[index]
+    func cellModel(at index: Int) -> HttpModel? {
+        guard let summary = requestSummary(at: index) else { return nil }
+        let model = HttpModel()
+        model.url = summary.url.flatMap(URL.init(string:))
+        model.method = summary.method
+        model.statusCode = summary.statusCode
+        model.startTime = summary.startTime
+        model.totalDuration = summary.totalDuration
+        model.mineType = summary.mimeType
+        model.size = summary.size
+        model.errorDescription = summary.errorDescriptionText
+        model.index = summary.modelIndex
+        return model
     }
 
-    func httpModel(at index: Int) -> HttpModel {
-        filteredRequests[index].makeHttpModel()
-    }
+    func loadRequests(searchQuery: String = "") async throws {
+        let summaries = try await NetworkSessionPersistenceManager.shared.fetchRequestSummaries(for: sessionID)
+        guard !Task.isCancelled else { return }
 
-    func loadRequests() async {
-        requests = await NetworkSessionPersistenceManager.shared.fetchRequests(for: sessionID)
+        allRequests = summaries
+        applyFilter(query: searchQuery)
     }
 
     func applyFilter(query: String) {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            filteredRequests = requests
+            filteredRequests = allRequests
             return
         }
 
         let lowercaseQuery = trimmed.lowercased()
-        filteredRequests = requests.filter { request in
+        filteredRequests = allRequests.filter { request in
             let url = request.url?.lowercased() ?? ""
             let method = request.method?.lowercased() ?? ""
             let statusCode = request.statusCode?.lowercased() ?? ""
-            return url.contains(lowercaseQuery) ||
-                method.contains(lowercaseQuery) ||
-                statusCode.contains(lowercaseQuery)
+            return url.contains(lowercaseQuery)
+                || method.contains(lowercaseQuery)
+                || statusCode.contains(lowercaseQuery)
         }
     }
 
-    func exportHAR(from indexPaths: [IndexPath]) {
+    func loadHttpModel(at index: Int) async throws -> HttpModel? {
+        guard let summary = requestSummary(at: index),
+              let record = try await NetworkSessionPersistenceManager.shared.fetchRequestDetail(id: summary.id) else {
+            return nil
+        }
+        return record.makeHttpModel()
+    }
+
+    func exportHAR(from indexPaths: [IndexPath]) async throws {
         guard !indexPaths.isEmpty else { return }
         let sortedIndexPaths = indexPaths.sorted { $0.row < $1.row }
-        let selectedModels = sortedIndexPaths.compactMap { indexPath -> HttpModel? in
-            guard indexPath.row < filteredRequests.count else { return nil }
-            return filteredRequests[indexPath.row].makeHttpModel()
+        let selectedIDs = sortedIndexPaths.compactMap { indexPath -> UUID? in
+            guard indexPath.row >= 0, indexPath.row < filteredRequests.count else { return nil }
+            return filteredRequests[indexPath.row].id
         }
+        guard !selectedIDs.isEmpty else { return }
+
+        let records = try await NetworkSessionPersistenceManager.shared.fetchRequests(ids: selectedIDs)
+        let selectedModels = records.map { $0.makeHttpModel() }
+        guard !selectedModels.isEmpty else { return }
         HARExportAdapter.exportHAR(selectedModels)
     }
 
-    func importSessionRules() -> Int {
+    func importSessionRules() async throws -> Int {
+        let records = try await NetworkSessionPersistenceManager.shared.fetchRequests(for: sessionID)
         let rules = NetworkSessionRewriteRuleBuilder.makeRules(
-            from: requests.map { $0.makeHttpModel() }
+            from: records.map { $0.makeHttpModel() }
         )
+        guard !rules.isEmpty else { return 0 }
         NetworkInjectionManager.shared.replaceRewriteRulesFromSessionHistory(rules)
         return rules.count
     }
 }
-#endif

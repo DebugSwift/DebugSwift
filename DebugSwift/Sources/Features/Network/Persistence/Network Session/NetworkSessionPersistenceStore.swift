@@ -6,155 +6,143 @@
 //
 
 import Foundation
+import SQLite3
 
-#if canImport(SwiftData)
-import SwiftData
-
-@available(iOS 17.0, *)
-@ModelActor
 actor NetworkSessionPersistenceStore {
-    private enum StoreConfiguration {
-        static let name = "DebugSwiftNetworkSessions"
+    private static let idQueryChunkSize = 500
 
-        static var url: URL {
-            let fileManager = FileManager.default
-            let baseURL = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-                ?? fileManager.temporaryDirectory
-            return baseURL
-                .appendingPathComponent("DebugSwift", isDirectory: true)
-                .appendingPathComponent("\(name).store", isDirectory: false)
-        }
+    private struct PendingRequestWrite {
+        let record: NetworkSessionPersistenceManager.RequestRecord
+        let capturedAt: Date
     }
 
-    private var activeSession: NetworkSessionEntity?
-    private var pendingWriteCount = 0
+    private struct ActiveSession {
+        let id: UUID
+        let startedAt: Date
+        var pendingWrites: [PendingRequestWrite] = []
+    }
+
+    private let databaseURL: URL?
+    private let beforeOpen: (@Sendable () throws -> Void)?
+    private var database: NetworkSessionSQLiteDatabase?
+    private var activeSession: ActiveSession?
     private var isEnabled = false
     private var saveBatchSize = 2
+    private var compressionMethod: NetworkPayloadCompressionMethod = .lzfse
 
-    nonisolated static func make() async -> NetworkSessionPersistenceStore? {
-        await Task.detached(priority: .utility) {
-            do {
-                return try makeStore()
-            } catch {
-                Debug.print("DebugSwift network session persistence failed to open: \(error)")
-                resetStoreFiles()
-                do {
-                    return try makeStore()
-                } catch {
-                    Debug.print("DebugSwift network session persistence failed after reset: \(error)")
-                    return nil
-                }
-            }
-        }.value
+    init(
+        url: URL? = NetworkSessionSQLiteDatabase.defaultURL,
+        beforeOpen: (@Sendable () throws -> Void)? = nil
+    ) {
+        self.databaseURL = url
+        self.beforeOpen = beforeOpen
     }
 
-    nonisolated private static func makeStore() throws -> NetworkSessionPersistenceStore {
-        let storeURL = StoreConfiguration.url
-        try FileManager.default.createDirectory(
-            at: storeURL.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        let configuration = ModelConfiguration(
-            StoreConfiguration.name,
-            url: storeURL
-        )
-        let modelContainer = try ModelContainer(
-            for: NetworkSessionEntity.self,
-            NetworkRequestEntity.self,
-            configurations: configuration
-        )
-        return NetworkSessionPersistenceStore(modelContainer: modelContainer)
-    }
-
-    nonisolated private static func resetStoreFiles() {
-        let storeURL = StoreConfiguration.url
-        let sidecarURLs = [
-            storeURL,
-            URL(fileURLWithPath: storeURL.path + "-shm"),
-            URL(fileURLWithPath: storeURL.path + "-wal")
-        ]
-
-        sidecarURLs.forEach {
-            do {
-                try FileManager.default.removeItem(at: $0)
-            } catch {
-                guard (error as NSError).code != NSFileNoSuchFileError else { return }
-                Debug.print("DebugSwift network session persistence failed to remove store file \($0.lastPathComponent): \(error)")
-            }
-        }
-    }
-
-    func enable(retentionDays: Int, batchSize: Int) {
+    func enable(
+        retentionDays: Int,
+        batchSize: Int,
+        compressionMethod: NetworkPayloadCompressionMethod = .lzfse
+    ) {
         isEnabled = true
-        saveBatchSize = batchSize
-        purgeExpiredSessionsInternal(retentionDays: retentionDays)
+        saveBatchSize = max(1, batchSize)
+        self.compressionMethod = compressionMethod
+        purgeExpiredSessions(retentionDays: retentionDays)
+    }
+
+    func updateCompressionMethod(_ method: NetworkPayloadCompressionMethod) {
+        compressionMethod = method
     }
 
     func disable() {
-        flushPendingWritesInternal()
+        flush()
         isEnabled = false
         activeSession = nil
+        database = nil
     }
 
-    func persist(_ snapshot: NetworkSessionPersistenceManager.RequestSnapshot) {
-        guard isEnabled, snapshot.shouldPersist else { return }
-        beginSessionIfNeeded()
-        guard let session = activeSession else { return }
+    func flush() {
+        do {
+            try flushPendingWrites()
+        } catch {
+            Debug.print("DebugSwift network session persistence failed to flush batch: \(error)")
+        }
+    }
 
-        let capturedAt = Date()
-        let request = NetworkRequestEntity(
-            sessionID: session.id,
-            url: snapshot.urlString,
-            requestData: snapshot.requestData,
-            responseData: snapshot.responseData,
-            requestId: snapshot.requestId,
-            method: snapshot.method,
-            statusCode: snapshot.statusCode,
-            mineType: snapshot.mineType,
-            startTime: snapshot.startTime,
-            endTime: snapshot.endTime,
-            totalDuration: snapshot.totalDuration,
-            isImage: snapshot.isImage,
-            isEncrypted: snapshot.isEncrypted,
-            requestHeadersData: snapshot.requestHeadersData,
-            responseHeadersData: snapshot.responseHeadersData,
-            errorDescriptionText: snapshot.errorDescriptionText,
-            errorLocalizedDescriptionText: snapshot.errorLocalizedDescriptionText,
-            size: snapshot.size,
-            modelIndex: snapshot.modelIndex,
-            mode: "http",
-            capturedAt: capturedAt
-        )
-
-        session.endedAt = capturedAt
-        modelContext.insert(request)
-        pendingWriteCount += 1
-        saveInternal(force: false)
+    func persist(_ capture: NetworkSessionPersistenceManager.PendingCapture) {
+        guard isEnabled else { return }
+        do {
+            let db = try requireDatabase()
+            try beginSessionIfNeeded(startedAt: capture.capturedAt, in: db)
+            let record = NetworkSessionPersistenceManager.RequestRecord(
+                id: UUID(),
+                url: capture.urlString,
+                requestData: capture.requestData?.compressedPayload(using: compressionMethod),
+                responseData: capture.responseData?.compressedPayload(using: compressionMethod),
+                decryptedResponseData: capture.decryptedResponseData?.compressedPayload(using: compressionMethod),
+                requestId: capture.requestId,
+                method: capture.method,
+                statusCode: capture.statusCode,
+                mimeType: capture.mimeType,
+                startTime: capture.startTime,
+                endTime: capture.endTime,
+                totalDuration: capture.totalDuration,
+                isImage: capture.isImage,
+                isEncrypted: capture.isEncrypted,
+                requestHeadersData: NetworkSessionPersistenceManager.encodeHeaders(capture.requestHeaders),
+                responseHeadersData: NetworkSessionPersistenceManager.encodeHeaders(capture.responseHeaders),
+                errorDescriptionText: capture.errorDescriptionText,
+                errorLocalizedDescriptionText: capture.errorLocalizedDescriptionText,
+                size: capture.size,
+                modelIndex: capture.modelIndex
+            )
+            activeSession?.pendingWrites.append(.init(record: record, capturedAt: capture.capturedAt))
+            if let activeSession, activeSession.pendingWrites.count >= saveBatchSize {
+                try flushPendingWrites()
+            }
+        } catch {
+            Debug.print("DebugSwift network session persistence failed to save request: \(error)")
+        }
     }
 
     func purgeExpiredSessions(retentionDays: Int) {
-        purgeExpiredSessionsInternal(retentionDays: retentionDays)
+        let safeRetentionDays = max(1, retentionDays)
+        guard let cutoff = Calendar.current.date(byAdding: .day, value: -safeRetentionDays, to: Date()) else {
+            return
+        }
+
+        do {
+            let db = try requireDatabase()
+            try db.withStatement("DELETE FROM network_sessions WHERE started_at < ?;") { statement in
+                try db.bindDouble(cutoff.timeIntervalSince1970, to: statement, index: 1)
+                _ = try db.step(statement)
+            }
+            if let activeSession, activeSession.startedAt < cutoff {
+                self.activeSession = nil
+            }
+        } catch {
+            Debug.print("DebugSwift network session persistence failed to purge expired sessions: \(error)")
+        }
     }
 
-    func fetchSessions() -> [NetworkSessionPersistenceManager.SessionRecord] {
-        var descriptor = FetchDescriptor<NetworkSessionEntity>()
-        descriptor.sortBy = [SortDescriptor(\.startedAt, order: .reverse)]
-        guard let sessions = try? modelContext.fetch(descriptor) else { return [] }
-        return sessions.map {
-            let sessionID = $0.id
-            let requestDescriptor = FetchDescriptor<NetworkRequestEntity>(
-                predicate: #Predicate { request in
-                    request.sessionID == sessionID
-                }
-            )
-            let requestCount = (try? modelContext.fetchCount(requestDescriptor)) ?? 0
-
-            return NetworkSessionPersistenceManager.SessionRecord(
-                id: $0.id,
-                startedAt: $0.startedAt,
-                endedAt: $0.endedAt,
-                requestCount: requestCount
-            )
+    func fetchSessions() throws -> [NetworkSessionPersistenceManager.SessionRecord] {
+        let db = try requireDatabase()
+        try flushPendingWrites()
+        return try db.withStatement("""
+            SELECT id, started_at, ended_at, request_count
+            FROM network_sessions
+            ORDER BY started_at DESC;
+            """) { statement in
+            var records: [NetworkSessionPersistenceManager.SessionRecord] = []
+            while try db.step(statement) {
+                let id = try readID(from: statement, in: db)
+                let startedAt = Date(timeIntervalSince1970: sqlite3_column_double(statement, 1))
+                let endedAt = sqlite3_column_type(statement, 2) == SQLITE_NULL
+                    ? nil
+                    : Date(timeIntervalSince1970: sqlite3_column_double(statement, 2))
+                let requestCount = Int(sqlite3_column_int64(statement, 3))
+                records.append(.init(id: id, startedAt: startedAt, endedAt: endedAt, requestCount: requestCount))
+            }
+            return records
         }
     }
 
@@ -162,125 +150,270 @@ actor NetworkSessionPersistenceStore {
         activeSession?.id
     }
 
-    func fetchRequests(for sessionID: UUID) -> [NetworkSessionPersistenceManager.RequestRecord] {
-        let descriptor = FetchDescriptor<NetworkRequestEntity>(
-            predicate: #Predicate { request in
-                request.sessionID == sessionID
-            },
-            sortBy: [SortDescriptor(\.capturedAt, order: .forward)]
-        )
+    func fetchRequestSummaries(
+        for sessionID: UUID
+    ) throws -> [NetworkSessionPersistenceManager.RequestSummary] {
+        let db = try requireDatabase()
+        if sessionID == activeSession?.id { try flushPendingWrites() }
 
-        guard let requests = try? modelContext.fetch(descriptor) else { return [] }
-        return requests.map {
-            NetworkSessionPersistenceManager.RequestRecord(
-                id: $0.id,
-                url: $0.url,
-                requestData: $0.requestData,
-                responseData: $0.responseData,
-                requestId: $0.requestId,
-                method: $0.method,
-                statusCode: $0.statusCode,
-                mineType: $0.mineType,
-                startTime: $0.startTime,
-                endTime: $0.endTime,
-                totalDuration: $0.totalDuration,
-                isImage: $0.isImage,
-                isEncrypted: $0.isEncrypted,
-                requestHeadersData: $0.requestHeadersData,
-                responseHeadersData: $0.responseHeadersData,
-                errorDescriptionText: $0.errorDescriptionText,
-                errorLocalizedDescriptionText: $0.errorLocalizedDescriptionText,
-                size: $0.size,
-                modelIndex: $0.modelIndex
+        return try db.withStatement("""
+            SELECT id, url, request_id, method, status_code, mime_type,
+                   start_time, end_time, total_duration, is_image, is_encrypted,
+                   error_description_text, error_localized_description_text, size, model_index
+            FROM network_requests
+            WHERE session_id = ?
+            ORDER BY captured_at ASC;
+            """) { statement in
+            try db.bindText(sessionID.uuidString, to: statement, index: 1)
+
+            var summaries: [NetworkSessionPersistenceManager.RequestSummary] = []
+            while try db.step(statement) {
+                summaries.append(.init(
+                    id: try readID(from: statement, in: db),
+                    url: db.readText(statement, column: 1),
+                    requestId: db.readText(statement, column: 2),
+                    method: db.readText(statement, column: 3),
+                    statusCode: db.readText(statement, column: 4),
+                    mimeType: db.readText(statement, column: 5),
+                    startTime: db.readText(statement, column: 6),
+                    endTime: db.readText(statement, column: 7),
+                    totalDuration: db.readText(statement, column: 8),
+                    isImage: sqlite3_column_int(statement, 9) != 0,
+                    isEncrypted: sqlite3_column_int(statement, 10) != 0,
+                    errorDescriptionText: db.readText(statement, column: 11),
+                    errorLocalizedDescriptionText: db.readText(statement, column: 12),
+                    size: db.readText(statement, column: 13),
+                    modelIndex: Int(sqlite3_column_int64(statement, 14))
+                ))
+            }
+            return summaries
+        }
+    }
+
+    func fetchRequestDetail(id: UUID) throws -> NetworkSessionPersistenceManager.RequestRecord? {
+        let db = try requireDatabase()
+        return try db.withStatement("""
+            SELECT id, url, request_data, response_data, decrypted_response_data,
+                   request_id, method, status_code, mime_type, start_time, end_time, total_duration,
+                   is_image, is_encrypted, request_headers_data, response_headers_data,
+                   error_description_text, error_localized_description_text, size, model_index
+            FROM network_requests
+            WHERE id = ?
+            LIMIT 1;
+            """) { statement in
+            try db.bindText(id.uuidString, to: statement, index: 1)
+            guard try db.step(statement) else { return nil }
+            return try readRequestRecord(from: statement, in: db)
+        }
+    }
+
+    func fetchRequests(for sessionID: UUID) throws -> [NetworkSessionPersistenceManager.RequestRecord] {
+        let db = try requireDatabase()
+        if sessionID == activeSession?.id { try flushPendingWrites() }
+
+        return try db.withStatement("""
+            SELECT id, url, request_data, response_data, decrypted_response_data,
+                   request_id, method, status_code, mime_type, start_time, end_time, total_duration,
+                   is_image, is_encrypted, request_headers_data, response_headers_data,
+                   error_description_text, error_localized_description_text, size, model_index
+            FROM network_requests
+            WHERE session_id = ?
+            ORDER BY captured_at ASC;
+            """) { statement in
+            try db.bindText(sessionID.uuidString, to: statement, index: 1)
+            return try readRequestRecords(from: statement, in: db)
+        }
+    }
+
+    func fetchRequests(ids: [UUID]) throws -> [NetworkSessionPersistenceManager.RequestRecord] {
+        guard !ids.isEmpty else { return [] }
+        let db = try requireDatabase()
+
+        if ids.count <= Self.idQueryChunkSize {
+            return try fetchRequestChunk(ids: ids, in: db)
+        }
+
+        var ordered: [(capturedAt: Double, record: NetworkSessionPersistenceManager.RequestRecord)] = []
+        ordered.reserveCapacity(ids.count)
+
+        var startIndex = 0
+        while startIndex < ids.count {
+            let endIndex = min(startIndex + Self.idQueryChunkSize, ids.count)
+            let chunk = Array(ids[startIndex..<endIndex])
+            let placeholders = Array(repeating: "?", count: chunk.count).joined(separator: ", ")
+            try db.withStatement("""
+                SELECT id, url, request_data, response_data, decrypted_response_data,
+                       request_id, method, status_code, mime_type, start_time, end_time, total_duration,
+                       is_image, is_encrypted, request_headers_data, response_headers_data,
+                       error_description_text, error_localized_description_text, size, model_index,
+                       captured_at
+                FROM network_requests
+                WHERE id IN (\(placeholders));
+                """, cached: false) { statement in
+                for (offset, id) in chunk.enumerated() {
+                    try db.bindText(id.uuidString, to: statement, index: Int32(offset + 1))
+                }
+                while try db.step(statement) {
+                    let record = try readRequestRecord(from: statement, in: db)
+                    let capturedAt = sqlite3_column_double(statement, 20)
+                    ordered.append((capturedAt: capturedAt, record: record))
+                }
+            }
+            startIndex = endIndex
+        }
+
+        ordered.sort { $0.capturedAt < $1.capturedAt }
+        return ordered.map(\.record)
+    }
+
+    func deleteSession(id: UUID) throws {
+        let db = try requireDatabase()
+        try db.withStatement("DELETE FROM network_sessions WHERE id = ?;") { statement in
+            try db.bindText(id.uuidString, to: statement, index: 1)
+            _ = try db.step(statement)
+        }
+
+        if activeSession?.id == id { activeSession = nil }
+    }
+
+    func deleteAllSessions() throws {
+        let db = try requireDatabase()
+        try db.executeRaw("DELETE FROM network_sessions;")
+        activeSession = nil
+        db.reclaimUnusedSpace()
+    }
+
+    func persistedRequestCount() throws -> Int {
+        let db = try requireDatabase()
+        return try db.withStatement("SELECT COUNT(*) FROM network_requests;") { statement in
+            guard try db.step(statement) else { return 0 }
+            return Int(sqlite3_column_int64(statement, 0))
+        }
+    }
+
+    func executeRawForTesting(_ sql: String) throws {
+        try requireDatabase().executeRaw(sql)
+    }
+
+    private func requireDatabase() throws -> NetworkSessionSQLiteDatabase {
+        if let database { return database }
+        try beforeOpen?()
+        let opened = try NetworkSessionSQLiteDatabase.open(url: databaseURL)
+        self.database = opened
+        return opened
+    }
+
+    private func fetchRequestChunk(
+        ids: [UUID],
+        in db: NetworkSessionSQLiteDatabase
+    ) throws -> [NetworkSessionPersistenceManager.RequestRecord] {
+        let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ", ")
+        return try db.withStatement("""
+            SELECT id, url, request_data, response_data, decrypted_response_data,
+                   request_id, method, status_code, mime_type, start_time, end_time, total_duration,
+                   is_image, is_encrypted, request_headers_data, response_headers_data,
+                   error_description_text, error_localized_description_text, size, model_index
+            FROM network_requests
+            WHERE id IN (\(placeholders))
+            ORDER BY captured_at ASC;
+            """, cached: false) { statement in
+            for (offset, id) in ids.enumerated() {
+                try db.bindText(id.uuidString, to: statement, index: Int32(offset + 1))
+            }
+            return try readRequestRecords(from: statement, in: db)
+        }
+    }
+
+    private func beginSessionIfNeeded(
+        startedAt: Date,
+        in db: NetworkSessionSQLiteDatabase
+    ) throws {
+        guard activeSession == nil else { return }
+        let id = UUID()
+        try db.insertSession(id: id, startedAt: startedAt)
+        activeSession = ActiveSession(id: id, startedAt: startedAt)
+    }
+
+    private func flushPendingWrites() throws {
+        guard let session = activeSession,
+              let firstWrite = session.pendingWrites.first,
+              let db = database else { return }
+
+        try db.transaction {
+            var latestEnd = firstWrite.capturedAt.timeIntervalSince1970
+            for item in session.pendingWrites {
+                try db.insertRequest(
+                    item.record, sessionID: session.id, capturedAt: item.capturedAt
+                )
+                latestEnd = max(latestEnd, item.capturedAt.timeIntervalSince1970)
+            }
+
+            try db.withStatement("""
+                UPDATE network_sessions
+                SET ended_at = MAX(COALESCE(ended_at, 0), ?),
+                    request_count = request_count + ?
+                WHERE id = ?;
+                """) { statement in
+                try db.bindDouble(latestEnd, to: statement, index: 1)
+                try db.bindInt(Int64(session.pendingWrites.count), to: statement, index: 2)
+                try db.bindText(session.id.uuidString, to: statement, index: 3)
+                _ = try db.step(statement)
+            }
+        }
+        activeSession?.pendingWrites.removeAll(keepingCapacity: true)
+    }
+
+    private func readID(
+        from statement: OpaquePointer,
+        in db: NetworkSessionSQLiteDatabase
+    ) throws -> UUID {
+        guard let idString = db.readText(statement, column: 0),
+              let id = UUID(uuidString: idString) else {
+            throw NetworkSessionSQLiteDatabase.DatabaseError.executeFailed(
+                code: SQLITE_MISMATCH, message: "Invalid UUID in network session history"
             )
         }
+        return id
     }
 
-    func deleteSession(id: UUID) {
-        if activeSession?.id == id {
-            activeSession = nil
+    private func readRequestRecords(
+        from statement: OpaquePointer,
+        in db: NetworkSessionSQLiteDatabase
+    ) throws -> [NetworkSessionPersistenceManager.RequestRecord] {
+        var records: [NetworkSessionPersistenceManager.RequestRecord] = []
+        while try db.step(statement) {
+            records.append(try readRequestRecord(from: statement, in: db))
         }
+        return records
+    }
 
-        deleteRequests(for: id)
+    private func readRequestRecord(
+        from statement: OpaquePointer,
+        in db: NetworkSessionSQLiteDatabase
+    ) throws -> NetworkSessionPersistenceManager.RequestRecord {
+        let id = try readID(from: statement, in: db)
 
-        let descriptor = FetchDescriptor<NetworkSessionEntity>(
-            predicate: #Predicate { session in
-                session.id == id
-            }
+        return NetworkSessionPersistenceManager.RequestRecord(
+            id: id,
+            url: db.readText(statement, column: 1),
+            requestData: db.readBlob(statement, column: 2),
+            responseData: db.readBlob(statement, column: 3),
+            decryptedResponseData: db.readBlob(statement, column: 4),
+            requestId: db.readText(statement, column: 5),
+            method: db.readText(statement, column: 6),
+            statusCode: db.readText(statement, column: 7),
+            mimeType: db.readText(statement, column: 8),
+            startTime: db.readText(statement, column: 9),
+            endTime: db.readText(statement, column: 10),
+            totalDuration: db.readText(statement, column: 11),
+            isImage: sqlite3_column_int(statement, 12) != 0,
+            isEncrypted: sqlite3_column_int(statement, 13) != 0,
+            requestHeadersData: db.readBlob(statement, column: 14),
+            responseHeadersData: db.readBlob(statement, column: 15),
+            errorDescriptionText: db.readText(statement, column: 16),
+            errorLocalizedDescriptionText: db.readText(statement, column: 17),
+            size: db.readText(statement, column: 18),
+            modelIndex: Int(sqlite3_column_int64(statement, 19))
         )
-
-        if let session = try? modelContext.fetch(descriptor).first {
-            modelContext.delete(session)
-            saveInternal(force: true)
-        }
-    }
-
-    func deleteAllSessions() {
-        activeSession = nil
-
-        let requestDescriptor = FetchDescriptor<NetworkRequestEntity>()
-        if let requests = try? modelContext.fetch(requestDescriptor) {
-            requests.forEach { modelContext.delete($0) }
-        }
-
-        let sessionDescriptor = FetchDescriptor<NetworkSessionEntity>()
-        if let sessions = try? modelContext.fetch(sessionDescriptor) {
-            sessions.forEach { modelContext.delete($0) }
-        }
-
-        saveInternal(force: true)
-    }
-
-    private func beginSessionIfNeeded() {
-        guard isEnabled else { return }
-        guard activeSession == nil else { return }
-
-        let session = NetworkSessionEntity(startedAt: Date())
-        modelContext.insert(session)
-        activeSession = session
-        saveInternal(force: true)
-    }
-
-    private func purgeExpiredSessionsInternal(retentionDays: Int) {
-        let safeRetentionDays = max(1, retentionDays)
-        guard let cutoffDate = Calendar.current.date(byAdding: .day, value: -safeRetentionDays, to: Date()) else {
-            return
-        }
-
-        let descriptor = FetchDescriptor<NetworkSessionEntity>(
-            predicate: #Predicate { $0.createdAt < cutoffDate }
-        )
-
-        if let sessions = try? modelContext.fetch(descriptor), !sessions.isEmpty {
-            sessions.forEach { session in
-                deleteRequests(for: session.id)
-                modelContext.delete(session)
-            }
-            saveInternal(force: true)
-        }
-    }
-
-    private func deleteRequests(for sessionID: UUID) {
-        let requestDescriptor = FetchDescriptor<NetworkRequestEntity>(
-            predicate: #Predicate { request in
-                request.sessionID == sessionID
-            }
-        )
-        if let requests = try? modelContext.fetch(requestDescriptor) {
-            requests.forEach { modelContext.delete($0) }
-        }
-    }
-
-    private func saveInternal(force: Bool) {
-        let shouldSaveNow = force || pendingWriteCount >= saveBatchSize
-        if shouldSaveNow, modelContext.hasChanges {
-            try? modelContext.save()
-            pendingWriteCount = 0
-        }
-    }
-
-    private func flushPendingWritesInternal() {
-        saveInternal(force: true)
     }
 }
-#endif

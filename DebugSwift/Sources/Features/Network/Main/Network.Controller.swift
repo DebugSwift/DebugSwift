@@ -526,10 +526,9 @@ final class NetworkViewController: BaseController, MainFeatureType {
         switch currentMode {
         case .http, .webview:
             if currentMode == .http,
-               #available(iOS 17.0, *),
                NetworkSessionPersistenceManager.isPersistenceEnabledPreference {
                 let historyButton = UIBarButtonItem(
-                    image: UIImage(systemName: "clock.arrow.circlepath"),
+                    image: UIImage(systemName: "clock.arrow.circlepath") ?? UIImage(systemName: "clock"),
                     style: .plain,
                     target: self,
                     action: #selector(showSessionHistory)
@@ -693,26 +692,8 @@ final class NetworkViewController: BaseController, MainFeatureType {
     }
 
     @objc private func showSessionHistory() {
-#if canImport(SwiftData)
-        if #available(iOS 17.0, *) {
-            let controller = NetworkSessionHistoryViewController()
-            navigationController?.pushViewController(controller, animated: true)
-            return
-        }
-#endif
-
-        let alert = UIAlertController(
-            title: "Session History Unavailable",
-            message: "Session history requires iOS 17.0 or newer.",
-            preferredStyle: .alert
-        )
-        alert.addAction(
-            UIAlertAction(
-                title: "OK",
-                style: .default
-            )
-        )
-        present(alert, animated: true)
+        let controller = NetworkSessionHistoryViewController()
+        navigationController?.pushViewController(controller, animated: true)
     }
 }
 
