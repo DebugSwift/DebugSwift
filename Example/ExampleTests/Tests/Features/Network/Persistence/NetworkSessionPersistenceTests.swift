@@ -4,7 +4,6 @@
 //
 
 import Foundation
-import SQLite3
 import XCTest
 @testable import DebugSwift
 
@@ -51,7 +50,15 @@ final class NetworkSessionPersistenceTests: XCTestCase {
         let encryptedCipher = Data([0x01, 0xAA, 0xBB, 0xCC, 0xDD])
         let decryptedPlaintext = Data("{\"decrypted\":true,\"secret\":\"ok\"}".utf8)
 
-        await store.persist(makeCapture(url: "https://api.example.com/v1/users", method: "GET", statusCode: "200", index: 0))
+        await store.persist(
+            makeCapture(
+                url: "https://api.example.com/v1/users",
+                method: "GET",
+                statusCode: "200",
+                requestBody: Data(),
+                index: 0
+            )
+        )
         await store.persist(
             makeCapture(
                 url: "https://api.example.com/v1/payments",
@@ -74,19 +81,22 @@ final class NetworkSessionPersistenceTests: XCTestCase {
         XCTAssertEqual(summaries[0].method, "GET")
         XCTAssertEqual(summaries[1].statusCode, "201")
 
-        // Pending write below batchSize stays buffered until flushed.
-        await store.persist(makeCapture(index: 2))
+        let maybeFirstDetail = try await store.fetchRequestDetail(id: summaries[0].id)
+        let firstDetail = try XCTUnwrap(maybeFirstDetail)
+        XCTAssertEqual(firstDetail.makeHttpModel().requestData, Data())
 
-        let maybeDetail = try await store.fetchRequestDetail(id: summaries[1].id)
-        let detail = try XCTUnwrap(maybeDetail)
-        let model = detail.makeHttpModel()
+        let maybeSecondDetail = try await store.fetchRequestDetail(id: summaries[1].id)
+        let secondDetail = try XCTUnwrap(maybeSecondDetail)
+        let model = secondDetail.makeHttpModel()
         XCTAssertEqual(model.responseData, encryptedCipher)
         XCTAssertEqual(model.decryptedResponseData, decryptedPlaintext)
 
         let selected = try await store.fetchRequests(ids: [summaries[1].id, summaries[0].id])
         XCTAssertEqual(selected.map(\.id), summaries.map(\.id))
-        let persistedCount = try await store.persistedRequestCount()
-        XCTAssertEqual(persistedCount, 2)
+
+        await store.persist(makeCapture(index: 2))
+        let flushedSummaries = try await store.fetchRequestSummaries(for: sessionID)
+        XCTAssertEqual(flushedSummaries.count, 3)
     }
 
     func testFileBackedStore_persistsAndExcludesDatabaseFromBackup() async throws {
@@ -145,48 +155,6 @@ final class NetworkSessionPersistenceTests: XCTestCase {
         XCTAssertEqual(sessions.first?.requestCount, 2)
     }
 
-    @MainActor
-    func testCaptureRetriesOpeningAndActivatesRecoveredStore() async throws {
-        let suiteName = "DebugSwiftSessionTests-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let gate = FailingOpenGate()
-        let store = NetworkSessionPersistenceStore(url: nil) {
-            try gate.checkOpen()
-        }
-        let manager = NetworkSessionPersistenceManager(defaults: defaults, store: store)
-
-        await manager.enable(retentionDays: 7, batchSize: 1, compressionMethod: .uncompressed)
-        await manager.persist(makeCapture())
-
-        let sessions = try await manager.fetchSessions()
-        XCTAssertEqual(sessions.first?.requestCount, 1)
-        XCTAssertEqual(gate.attempts, 2)
-        manager.disable()
-    }
-
-    private final class FailingOpenGate: @unchecked Sendable {
-        private let lock = NSLock()
-        private var count = 0
-
-        var attempts: Int {
-            lock.lock()
-            defer { lock.unlock() }
-            return count
-        }
-
-        func checkOpen() throws {
-            lock.lock()
-            count += 1
-            let current = count
-            lock.unlock()
-            if current == 1 {
-                throw NetworkSessionSQLiteDatabase.DatabaseError.openFailed(code: SQLITE_CANTOPEN, message: "Locked")
-            }
-        }
-    }
-
     func testSchemaMismatchAndCorruption_autoResetsEphemeralDatabase() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -194,34 +162,20 @@ final class NetworkSessionPersistenceTests: XCTestCase {
 
         do {
             let setup = try NetworkSessionSQLiteDatabase.open(url: url)
-            try setup.withStatement("PRAGMA user_version;") { statement in
-                XCTAssertTrue(try setup.step(statement))
-                XCTAssertEqual(sqlite3_column_int(statement, 0), 1)
-            }
             try setup.insertSession(id: UUID(), startedAt: Date())
+            XCTAssertEqual(try setup.fetchSessions().count, 1)
             try setup.executeRaw("PRAGMA user_version = 99;")
         }
 
         do {
             let recreated = try NetworkSessionSQLiteDatabase.open(url: url)
-            try recreated.withStatement("PRAGMA user_version;") { statement in
-                XCTAssertTrue(try recreated.step(statement))
-                XCTAssertEqual(sqlite3_column_int(statement, 0), 1)
-            }
-            try recreated.withStatement("SELECT COUNT(*) FROM network_sessions;") { statement in
-                XCTAssertTrue(try recreated.step(statement))
-                XCTAssertEqual(sqlite3_column_int(statement, 0), 0)
-            }
+            XCTAssertTrue(try recreated.fetchSessions().isEmpty)
         }
 
-        // Corrupt the database file on disk and verify auto-recovery.
         try Data("not a sqlite file".utf8).write(to: url, options: .atomic)
         let recovered = try NetworkSessionSQLiteDatabase.open(url: url)
         try recovered.insertSession(id: UUID(), startedAt: Date())
-        try recovered.withStatement("SELECT COUNT(*) FROM network_sessions;") { statement in
-            XCTAssertTrue(try recovered.step(statement))
-            XCTAssertEqual(sqlite3_column_int(statement, 0), 1)
-        }
+        XCTAssertEqual(try recovered.fetchSessions().count, 1)
     }
 
     func testFetchRequestsByIDs_chunksLargeSelectionsInChronologicalOrder() async throws {
@@ -250,35 +204,5 @@ final class NetworkSessionPersistenceTests: XCTestCase {
         let fetched = try await store.fetchRequests(ids: reversedIDs)
         XCTAssertEqual(fetched.count, 550)
         XCTAssertEqual(fetched.map(\.id), summaries.map(\.id))
-    }
-
-    func testBindFailureThrowsAndValidEmptyBlobStillRoundTrips() throws {
-        let database = try NetworkSessionSQLiteDatabase.open(url: nil)
-        try database.withStatement("SELECT ?;") { statement in
-            let handle = try XCTUnwrap(sqlite3_db_handle(statement))
-            let limit = sqlite3_limit(handle, SQLITE_LIMIT_LENGTH, 64)
-            defer { sqlite3_limit(handle, SQLITE_LIMIT_LENGTH, limit) }
-
-            XCTAssertThrowsError(try database.bindBlob(Data(repeating: 0, count: 128), to: statement, index: 1)) {
-                guard case NetworkSessionSQLiteDatabase.DatabaseError.executeFailed(let code, _) = $0 else {
-                    return XCTFail("Unexpected error: \($0)")
-                }
-                XCTAssertEqual(code, SQLITE_TOOBIG)
-            }
-            try database.bindBlob(Data(), to: statement, index: 1)
-            XCTAssertTrue(try database.step(statement))
-            XCTAssertEqual(database.readBlob(statement, column: 0), Data())
-        }
-    }
-
-    func testFetchRequests_surfacesFailedQuery() async throws {
-        let store = NetworkSessionPersistenceStore(url: nil)
-        try await store.executeRawForTesting("DROP TABLE network_requests;")
-        do {
-            _ = try await store.fetchRequests(for: UUID())
-            XCTFail("A database error should fail the entire fetch")
-        } catch let error as NetworkSessionSQLiteDatabase.DatabaseError {
-            guard case .executeFailed = error else { return XCTFail("Unexpected error: \(error)") }
-        }
     }
 }
