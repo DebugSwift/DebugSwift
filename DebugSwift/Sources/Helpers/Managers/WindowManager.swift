@@ -154,6 +154,12 @@ final class CustomWindow: UIWindow {
             return true
         }
 
+        // Interactions presented inside this window (e.g. alerts) must stay hit-testable,
+        // otherwise taps pass through them to the window below.
+        if rootNavigation?.presentedViewController != nil {
+            return true
+        }
+
         return false
     }
 
