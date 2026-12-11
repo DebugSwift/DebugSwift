@@ -34,6 +34,7 @@ final class DebugSwiftMessageStateView: UIView {
 
     private func setupLayout() {
         backgroundColor = .clear
+        autoresizingMask = [.flexibleWidth, .flexibleHeight]
 
         iconView.translatesAutoresizingMaskIntoConstraints = false
         iconView.tintColor = DebugSwiftTheme.Colors.secondaryText
@@ -63,12 +64,36 @@ final class DebugSwiftMessageStateView: UIView {
         stackView.addArrangedSubview(messageLabel)
 
         addSubview(stackView)
+        let centerYConstraint = stackView.centerYAnchor.constraint(
+            equalTo: safeAreaLayoutGuide.centerYAnchor
+        )
+        centerYConstraint.priority = .defaultHigh
+
+        let trailingConstraint = stackView.trailingAnchor.constraint(
+            equalTo: safeAreaLayoutGuide.trailingAnchor,
+            constant: -DebugSwiftTheme.Spacing.xLarge
+        )
+        trailingConstraint.priority = UILayoutPriority(999)
+
         NSLayoutConstraint.activate([
             iconView.widthAnchor.constraint(equalToConstant: 36),
             iconView.heightAnchor.constraint(equalToConstant: 36),
-            stackView.centerYAnchor.constraint(equalTo: centerYAnchor),
-            stackView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: DebugSwiftTheme.Spacing.xLarge),
-            stackView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -DebugSwiftTheme.Spacing.xLarge)
+            titleLabel.widthAnchor.constraint(equalTo: stackView.widthAnchor),
+            messageLabel.widthAnchor.constraint(equalTo: stackView.widthAnchor),
+            centerYConstraint,
+            stackView.topAnchor.constraint(
+                greaterThanOrEqualTo: safeAreaLayoutGuide.topAnchor,
+                constant: DebugSwiftTheme.Spacing.large
+            ),
+            stackView.bottomAnchor.constraint(
+                lessThanOrEqualTo: safeAreaLayoutGuide.bottomAnchor,
+                constant: -DebugSwiftTheme.Spacing.large
+            ),
+            stackView.leadingAnchor.constraint(
+                equalTo: safeAreaLayoutGuide.leadingAnchor,
+                constant: DebugSwiftTheme.Spacing.xLarge
+            ),
+            trailingConstraint
         ])
 
         isAccessibilityElement = true
