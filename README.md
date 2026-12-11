@@ -443,6 +443,43 @@ DebugSwift.App.shared.customAction = {
 }
 ```
 
+### Authentication Challenges (Client Certificates)
+
+DebugSwift proxies requests through its own `URLSession`, so credentials set on your networking layer (e.g. Alamofire's `.authenticate(with:)`) are not used. Provide them with `authenticationChallengeHandler`:
+
+```swift
+// `credential` is the URLCredential your app builds from its client certificate
+DebugSwift.Network.shared.authenticationChallengeHandler = { challenge, completion in
+    guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodClientCertificate,
+          challenge.protectionSpace.host == "api.myapp.com" else {
+        return false
+    }
+    completion(.useCredential, credential)
+    return true
+}
+```
+
+Return `true` if you call `completion`. Return `false` without calling it to let DebugSwift continue with the registered delegate or the default handling.
+If you need to use multiple hosts, you can do a `switch case`:
+
+```swift
+DebugSwift.Network.shared.authenticationChallengeHandler = { challenge, completion in
+    guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodClientCertificate else {
+        return false
+    }
+    switch challenge.protectionSpace.host {
+    case "api.myapp.com":
+        completion(.useCredential, apiCredential)
+    case "cms.myapp.com":
+        completion(.useCredential, cmsCredential)
+    default:
+        return false
+    }
+    return true
+}
+```
+
+
 ### Analytics Events
 
 Log your app's analytics events into the Event Timeline (DebugSwift → App → Event
