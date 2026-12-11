@@ -8,6 +8,27 @@
 import XCTest
 @testable import DebugSwift
 
+private final class SynchronizedValue<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Value
+
+    init(_ value: Value) {
+        self.value = value
+    }
+
+    func read() -> Value {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+
+    func update(_ body: (inout Value) -> Void) {
+        lock.lock()
+        defer { lock.unlock() }
+        body(&value)
+    }
+}
+
 final class EventBusTests: XCTestCase {
 
     // MARK: - Helpers
@@ -175,14 +196,16 @@ final class EventBusTests: XCTestCase {
         let subscriber = EventBusSubscriber.shared
         subscriber.unsubscribeAll()
         let event = makeEvent(summary: "Notify me")
-        var received: DebugEvent?
+        let received = SynchronizedValue<DebugEvent?>(nil)
 
         // When
-        subscriber.subscribe { received = $0 }
+        subscriber.subscribe { event in
+            received.update { $0 = event }
+        }
         subscriber.publish(event)
 
         // Then
-        XCTAssertEqual(received, event)
+        XCTAssertEqual(received.read(), event)
 
         // Cleanup
         subscriber.unsubscribeAll()
@@ -201,15 +224,17 @@ final class EventBusTests: XCTestCase {
         // Given
         let subscriber = EventBusSubscriber.shared
         subscriber.unsubscribeAll()
-        var callCount = 0
-        subscriber.subscribe { _ in callCount += 1 }
+        let callCount = SynchronizedValue(0)
+        subscriber.subscribe { _ in
+            callCount.update { $0 += 1 }
+        }
 
         // When
         subscriber.unsubscribeAll()
         subscriber.publish(makeEvent(summary: "After unsubscribe"))
 
         // Then
-        XCTAssertEqual(callCount, 0)
+        XCTAssertEqual(callCount.read(), 0)
 
         // Cleanup
         subscriber.unsubscribeAll()

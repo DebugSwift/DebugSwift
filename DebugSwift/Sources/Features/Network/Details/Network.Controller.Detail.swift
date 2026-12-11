@@ -11,7 +11,7 @@ import UIKit
 
 final class NetworkViewControllerDetail: BaseTableController {
     /// Bodies above this many bytes are not parsed for the item-count badge.
-    static let badgeCountSizeLimit = 100_000
+    nonisolated static let badgeCountSizeLimit = 100_000
 
     private var model: HttpModel
     private var sections: [DetailSection] = []

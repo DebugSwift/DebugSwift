@@ -311,8 +311,6 @@ final class SuperCallDetectorTests: XCTestCase {
         let vc = BadViewDidLoadVC()
         vc.viewDidLoad()
         vc.viewWillAppear(false)
-        let after = SuperCallDetector.shared.violations.count
-
         let newViolations = SuperCallDetector.shared.violations.dropFirst(before)
         XCTAssertTrue(newViolations.contains {
             $0.methodName == "viewDidLoad" && $0.revealedBy == "viewWillAppear"
@@ -326,8 +324,6 @@ final class SuperCallDetectorTests: XCTestCase {
         vc.viewWillAppear(false)
         vc.viewDidAppear(false)
         vc.viewWillDisappear(false)
-        let after = SuperCallDetector.shared.violations.count
-
         let newViolations = SuperCallDetector.shared.violations.dropFirst(before)
         XCTAssertTrue(newViolations.contains {
             $0.methodName == "viewDidAppear" && $0.revealedBy == "viewWillDisappear"

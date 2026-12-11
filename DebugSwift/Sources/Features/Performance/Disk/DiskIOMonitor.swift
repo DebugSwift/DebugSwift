@@ -74,7 +74,7 @@ final class DiskIOMonitor: ObservableObject {
             let ret = fcntl(fd, F_GETPATH, &buf)
             guard ret != -1 else { continue }
 
-            let path = String(cString: buf)
+            let path = String(decoding: buf.prefix(while: { $0 != 0 }).map { UInt8(bitPattern: $0) }, as: UTF8.self)
             let flags = fcntl(fd, F_GETFL)
             guard flags != -1 else { continue }
 

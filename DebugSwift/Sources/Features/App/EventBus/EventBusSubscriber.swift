@@ -18,7 +18,7 @@ final class EventBusSubscriber: @unchecked Sendable {
     static let shared = EventBusSubscriber()
 
     let bus = EventBus()
-    private var listeners: [UUID: (DebugEvent) -> Void] = [:]
+    private var listeners: [UUID: @Sendable (DebugEvent) -> Void] = [:]
     private let lock = NSLock()
 
     private init() {
@@ -49,7 +49,7 @@ final class EventBusSubscriber: @unchecked Sendable {
         let currentListeners = Array(listeners.values)
         lock.unlock()
 
-        let notify = {
+        let notify: @Sendable () -> Void = {
             for listener in currentListeners {
                 listener(event)
             }
@@ -64,7 +64,7 @@ final class EventBusSubscriber: @unchecked Sendable {
     /// Register a listener invoked for every published event. Returns a
     /// token that can be passed to `unsubscribe(_:)` to remove it.
     @discardableResult
-    func subscribe(_ listener: @escaping (DebugEvent) -> Void) -> UUID {
+    func subscribe(_ listener: @escaping @Sendable (DebugEvent) -> Void) -> UUID {
         let token = UUID()
         lock.lock()
         listeners[token] = listener

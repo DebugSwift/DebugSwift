@@ -10,7 +10,7 @@ import Foundation
 // MARK: - Event Timeline
 
 /// The debug domain an event belongs to.
-public enum DebugDomain: String, Equatable, CaseIterable {
+public enum DebugDomain: String, Equatable, CaseIterable, Sendable {
     case network
     case performance
     case interface
@@ -20,7 +20,7 @@ public enum DebugDomain: String, Equatable, CaseIterable {
     case analytics
 }
 
-enum DebugEventPropertyKind: Equatable {
+enum DebugEventPropertyKind: Equatable, Sendable {
     case string
     case number
     case bool
@@ -29,7 +29,7 @@ enum DebugEventPropertyKind: Equatable {
 }
 
 /// A single debug event collected by the event bus.
-public struct DebugEvent: Equatable {
+public struct DebugEvent: Equatable, Sendable {
     public let id: UUID
     public let timestamp: Date
     public let domain: DebugDomain
