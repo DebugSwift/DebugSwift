@@ -951,11 +951,12 @@ private class LVCDDeallocator: @unchecked Sendable {
     var subviews: [UIView]?
     var subviewObserver: NSKeyValueObservation?
     weak var weakView: UIView? { didSet {
-        DispatchQueue.main.async {
-            self.subviewObserver?.invalidate()
-            self.subviewObserver = self.weakView?.layer.observe(\.sublayers, options: [.old, .new]) { [weak self] _, _ in
+        DispatchQueue.main.async { [weak self] in
+            guard let owner = self, let view = owner.weakView else { return }
+            owner.subviewObserver?.invalidate()
+            owner.subviewObserver = view.layer.observe(\.sublayers, options: [.old, .new]) { [weak self] _, _ in
                 if let view = self?.weakView {
-                    DispatchQueue.main.async {
+                    DispatchQueue.main.async { [weak self] in
                         self?.subviews = view.subviews
                     }
                 }

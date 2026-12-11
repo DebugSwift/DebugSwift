@@ -202,7 +202,6 @@ final class FrameDropAdapterTests: XCTestCase {
     func testTimeline_accessibleFromShared() {
         let adapter = FrameDropAdapter.shared
 
-        XCTAssertTrue(adapter.timeline is FrameDropTimeline)
         XCTAssertNotNil(adapter.timeline)
     }
 

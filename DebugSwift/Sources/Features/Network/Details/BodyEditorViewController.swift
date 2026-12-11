@@ -7,6 +7,14 @@
 
 import UIKit
 
+private final class WeakReference<Value: AnyObject>: @unchecked Sendable {
+    weak var value: Value?
+
+    init(_ value: Value) {
+        self.value = value
+    }
+}
+
 final class BodyEditorViewController: BaseTableController {
     private let onSave: (String) -> Void
 
@@ -139,12 +147,13 @@ final class BodyEditorViewController: BaseTableController {
         }
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
-            guard let self = self, self.searchRequestID == requestID else { return }
+            guard let self, self.searchRequestID == requestID else { return }
             let sourceItems = self.items
+            let weakSelf = WeakReference(self)
             DispatchQueue.global(qos: .userInitiated).async {
                 let filteredItems = sourceItems.filter { $0.searchableText.contains(query) }
-                DispatchQueue.main.async { [weak self] in
-                    guard let self = self, self.searchRequestID == requestID else { return }
+                DispatchQueue.main.async {
+                    guard let self = weakSelf.value, self.searchRequestID == requestID else { return }
                     let currentQuery = self.searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                     guard currentQuery == query else { return }
                     self.displayedItems = filteredItems

@@ -379,7 +379,7 @@ extension PushNotificationSimulator: UNUserNotificationCenterDelegate {
         completionHandler(options)
         
         // Update status asynchronously
-        DispatchQueue.main.async {
+        DispatchQueue.main.async { [weak self] in
             Task { @MainActor [weak self] in
                 self?.updateNotificationStatus(notificationId, status: .delivered)
             }
@@ -407,7 +407,7 @@ extension PushNotificationSimulator: UNUserNotificationCenterDelegate {
         completionHandler()
         
         // Handle interaction asynchronously
-        DispatchQueue.main.async {
+        DispatchQueue.main.async { [weak self] in
             Task { @MainActor [weak self] in
                 self?.simulateInteraction(identifier: notificationId, actionIdentifier: actionIdentifier)
             }
