@@ -163,14 +163,10 @@ enum FeatureHandling {
             AgentDebugLog.shared.disable()
         }
 
-#if canImport(SwiftData)
-        if #available(iOS 17.0, *) {
-            Task { @MainActor in
-                await NetworkSessionPersistenceManager.shared.applyFeatureEnabled(
-                    betaFeatures.contains(.networkSessionPersistence)
-                )
-            }
+        if betaFeatures.contains(.networkSessionPersistence) {
+            NetworkSessionPersistenceManager.shared.enable()
+        } else {
+            NetworkSessionPersistenceManager.shared.disable()
         }
-#endif
     }
 }

@@ -76,4 +76,21 @@ final class NetworkPayloadCompressorTests: XCTestCase {
         let result = rawLegacyData.decompressedPayload()
         XCTAssertEqual(result, rawLegacyData)
     }
+
+    func testUncompressedBinaryStartingWith0x01_doesNotCollideOrTruncate() {
+        let binaryPayload = Data([0x01, 0x08, 0x96, 0x01, 0x12, 0x04, 0xDE, 0xAD, 0xBE, 0xEF])
+
+        let stored = binaryPayload.compressedPayload(using: .uncompressed)
+        XCTAssertEqual(stored, binaryPayload)
+        XCTAssertEqual(stored.decompressedPayload(), binaryPayload)
+    }
+
+    func testRawPayloadStartingWithDSZ1Magic_isLosslesslyEscaped() {
+        let magicPrefixedRaw = Data("DSZ1-raw-user-payload-bytes".utf8)
+
+        for method in NetworkPayloadCompressionMethod.allCases {
+            let stored = magicPrefixedRaw.compressedPayload(using: method)
+            XCTAssertEqual(stored.decompressedPayload(), magicPrefixedRaw)
+        }
+    }
 }

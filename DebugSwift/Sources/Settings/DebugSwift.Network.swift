@@ -387,19 +387,10 @@ extension DebugSwift {
 
         public var sessionPayloadCompression: NetworkPayloadCompressionMethod {
             get {
-#if canImport(SwiftData)
-                if #available(iOS 17.0, *) {
-                    return NetworkSessionPersistenceManager.compressionMethodPreference
-                }
-#endif
-                return .lzfse
+                NetworkSessionPersistenceManager.compressionMethodPreference
             }
             set {
-#if canImport(SwiftData)
-                if #available(iOS 17.0, *) {
-                    NetworkSessionPersistenceManager.setCompressionMethod(newValue)
-                }
-#endif
+                NetworkSessionPersistenceManager.setCompressionMethod(newValue)
             }
         }
 
@@ -408,17 +399,13 @@ extension DebugSwift {
             batchSize: Int = 2,
             compressionMethod: NetworkPayloadCompressionMethod = .lzfse
         ) {
-#if canImport(SwiftData)
-            if #available(iOS 17.0, *) {
-                Task { @MainActor in
-                    await NetworkSessionPersistenceManager.shared.configure(
-                        retentionDays: retentionDays,
-                        batchSize: batchSize,
-                        compressionMethod: compressionMethod
-                    )
-                }
+            Task { @MainActor in
+                await NetworkSessionPersistenceManager.shared.configure(
+                    retentionDays: retentionDays,
+                    batchSize: batchSize,
+                    compressionMethod: compressionMethod
+                )
             }
-#endif
         }
 
         public static func configureSessionHistory(retentionDays: Int, batchSize: Int) {

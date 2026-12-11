@@ -7,13 +7,10 @@
 
 import UIKit
 
-#if canImport(SwiftData)
-import SwiftData
-
-@available(iOS 17.0, *)
 @MainActor
 final class NetworkSessionRequestListViewController: BaseController {
     private let viewModel: NetworkSessionRequestListViewModel
+    private var loadTask: Task<Void, Never>?
 
     private lazy var searchController: UISearchController = {
         let searchController = UISearchController(searchResultsController: nil)
@@ -55,18 +52,21 @@ final class NetworkSessionRequestListViewController: BaseController {
         title = titleText
     }
 
+    deinit {
+        loadTask?.cancel()
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         navigationItem.largeTitleDisplayMode = .never
         setup()
         setupNavigation()
-        loadRequests()
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         navigationController?.navigationBar.prefersLargeTitles = false
-        loadRequests()
+        reloadRequests()
     }
 
     private func setup() {
@@ -168,30 +168,42 @@ final class NetworkSessionRequestListViewController: BaseController {
 
     @objc private func exportHARTapped() {
         guard let selectedIndexPaths = tableView.indexPathsForSelectedRows, !selectedIndexPaths.isEmpty else { return }
-        viewModel.exportHAR(from: selectedIndexPaths)
-        cancelSelectionTapped()
-    }
-
-    private func injectionSymbolImage() -> UIImage? {
-        UIImage(systemName: "syringe")
-    }
-
-    private func loadRequests() {
-        Task { @MainActor in
-            await viewModel.loadRequests()
-            applyFilter()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await self.viewModel.exportHAR(from: selectedIndexPaths)
+                self.cancelSelectionTapped()
+            } catch {
+                self.showHistoryError(error, title: "Export Failed")
+            }
         }
     }
 
-    private func applyFilter() {
+    private func injectionSymbolImage() -> UIImage? {
+        UIImage(systemName: "syringe") ?? UIImage(systemName: "tray.and.arrow.down")
+    }
+
+    private func reloadRequests() {
+        loadTask?.cancel()
+        let query = searchController.searchBar.text ?? ""
+
         if tableView.isEditing {
             tableView.setEditing(false, animated: false)
             updateNavigationButtons()
         }
-        let query = searchController.searchBar.text ?? ""
-        viewModel.applyFilter(query: query)
-        tableView.reloadData()
-        updateEmptyState()
+
+        loadTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await self.viewModel.loadRequests(searchQuery: query)
+                guard !Task.isCancelled else { return }
+                self.tableView.reloadData()
+                self.updateEmptyState()
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.showHistoryError(error, title: "Couldn’t Load Requests")
+            }
+        }
     }
 
     private func updateEmptyState() {
@@ -235,11 +247,27 @@ final class NetworkSessionRequestListViewController: BaseController {
     }
 
     private func importSessionRules() {
-        let count = viewModel.importSessionRules()
-        showMessageAlert(
-            title: "Import Complete",
-            message: "Replaced existing Response Modifier rules with \(count) rule(s) from this session. Response Modifier is now active."
-        )
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let count = try await self.viewModel.importSessionRules()
+                guard count > 0 else {
+                    self.showMessageAlert(title: "No Rules to Import", message: "This session has no requests that can be used as rules.")
+                    return
+                }
+                self.showMessageAlert(
+                    title: "Import Complete",
+                    message: "Replaced existing Response Modifier rules with \(count) rule(s) from this session. Response Modifier is now active."
+                )
+            } catch {
+                self.showHistoryError(error, title: "Import Failed")
+            }
+        }
+    }
+
+    private func showHistoryError(_ error: Error, title: String) {
+        Debug.print("DebugSwift network session history: \(error)")
+        showMessageAlert(title: title, message: "Session history is unavailable. Try again.")
     }
 
     private func showMessageAlert(title: String, message: String) {
@@ -249,20 +277,22 @@ final class NetworkSessionRequestListViewController: BaseController {
     }
 }
 
-@available(iOS 17.0, *)
 extension NetworkSessionRequestListViewController: UITableViewDataSource, UITableViewDelegate {
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         viewModel.numberOfRequests
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let request = viewModel.request(at: indexPath.row)
-        let cell = tableView.dequeueReusableCell(
-            withIdentifier: "NetworkSessionRequestCell",
-            for: indexPath
-        ) as! NetworkTableViewCell
-        cell.setup(request.makeHttpModel())
-        cell.selectionStyle = .none
+        guard let model = viewModel.cellModel(at: indexPath.row),
+              let cell = tableView.dequeueReusableCell(
+                  withIdentifier: "NetworkSessionRequestCell",
+                  for: indexPath
+              ) as? NetworkTableViewCell else {
+            return UITableViewCell()
+        }
+
+        cell.setup(model)
+        cell.selectionStyle = .default
         return cell
     }
 
@@ -272,9 +302,16 @@ extension NetworkSessionRequestListViewController: UITableViewDataSource, UITabl
             return
         }
         tableView.deselectRow(at: indexPath, animated: true)
-        let model = viewModel.httpModel(at: indexPath.row)
-        let detailController = NetworkViewControllerDetail(model: model)
-        navigationController?.pushViewController(detailController, animated: true)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                guard let model = try await self.viewModel.loadHttpModel(at: indexPath.row) else { return }
+                let detailController = NetworkViewControllerDetail(model: model)
+                self.navigationController?.pushViewController(detailController, animated: true)
+            } catch {
+                self.showHistoryError(error, title: "Couldn’t Load Request")
+            }
+        }
     }
 
     func tableView(_ tableView: UITableView, didDeselectRowAt indexPath: IndexPath) {
@@ -284,10 +321,14 @@ extension NetworkSessionRequestListViewController: UITableViewDataSource, UITabl
     }
 }
 
-@available(iOS 17.0, *)
 extension NetworkSessionRequestListViewController: UISearchResultsUpdating {
     func updateSearchResults(for searchController: UISearchController) {
-        applyFilter()
+        if tableView.isEditing {
+            tableView.setEditing(false, animated: false)
+            updateNavigationButtons()
+        }
+        viewModel.applyFilter(query: searchController.searchBar.text ?? "")
+        tableView.reloadData()
+        updateEmptyState()
     }
 }
-#endif

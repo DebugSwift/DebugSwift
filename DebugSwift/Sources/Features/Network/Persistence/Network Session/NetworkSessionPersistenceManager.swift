@@ -6,11 +6,8 @@
 //
 
 import Foundation
+import UIKit
 
-#if canImport(SwiftData)
-import SwiftData
-
-@available(iOS 17.0, *)
 @MainActor
 final class NetworkSessionPersistenceManager {
     private enum Preference {
@@ -22,141 +19,112 @@ final class NetworkSessionPersistenceManager {
         static let defaultBatchSize = 2
         static let defaultCompressionMethod: NetworkPayloadCompressionMethod = .lzfse
     }
-    
-    struct RequestSnapshot: Sendable {
-        let urlString: String?
-        let requestData: Data?
-        let responseData: Data?
-        let requestId: String?
-        let method: String?
-        let statusCode: String?
-        let mineType: String?
-        let startTime: String?
-        let endTime: String?
-        let totalDuration: String?
-        let isImage: Bool
-        let isEncrypted: Bool
-        let requestHeadersData: Data?
-        let responseHeadersData: Data?
-        let responseHeaderLookup: [String: String]
-        let shouldPersist: Bool
-        let errorDescriptionText: String?
-        let errorLocalizedDescriptionText: String?
-        let size: String?
-        let modelIndex: Int
+
+    enum HistoryError: Error {
+        case unavailable
     }
 
-    struct SessionRecord: Sendable {
-        let id: UUID
-        let startedAt: Date
-        let endedAt: Date?
-        let requestCount: Int
+    private struct Settings: Equatable {
+        var retentionDays: Int
+        var batchSize: Int
+        var compression: NetworkPayloadCompressionMethod
     }
 
-    struct RequestRecord: Sendable {
-        let id: UUID
-        let url: String?
-        let requestData: Data?
-        let responseData: Data?
-        let requestId: String?
-        let method: String?
-        let statusCode: String?
-        let mineType: String?
-        let startTime: String?
-        let endTime: String?
-        let totalDuration: String?
-        let isImage: Bool
-        let isEncrypted: Bool
-        let requestHeadersData: Data?
-        let responseHeadersData: Data?
-        let errorDescriptionText: String?
-        let errorLocalizedDescriptionText: String?
-        let size: String?
-        let modelIndex: Int
-    }
+    static let shared: NetworkSessionPersistenceManager = {
+        let manager = NetworkSessionPersistenceManager()
+        manager.observeBackgrounding()
+        return manager
+    }()
 
-    static let shared = NetworkSessionPersistenceManager()
-
-    private var writeStore: NetworkSessionPersistenceStore?
+    private let defaults: UserDefaults
+    private let store: NetworkSessionPersistenceStore
+    private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
 
     private(set) var isEnabled = false
-    private var retentionDays = 7
-    private var batchSize = 2
+    private var settings: Settings
 
-    private init() {}
+    init(
+        defaults: UserDefaults = .standard,
+        store: NetworkSessionPersistenceStore = NetworkSessionPersistenceStore()
+    ) {
+        self.defaults = defaults
+        self.store = store
+        settings = Self.settings(from: defaults)
+    }
 
     nonisolated static var isPersistenceEnabledPreference: Bool {
         UserDefaults.standard.bool(forKey: Preference.enabledKey)
     }
 
     nonisolated static var retentionDaysPreference: Int {
-        let saved = UserDefaults.standard.integer(forKey: Preference.retentionDaysKey)
-        return saved > 0 ? saved : Preference.defaultRetentionDays
+        settings(from: .standard).retentionDays
     }
 
     nonisolated static var batchSizePreference: Int {
-        guard let saved = UserDefaults.standard.object(forKey: Preference.batchSizeKey) as? Int else {
-            return Preference.defaultBatchSize
-        }
-        return saved
+        settings(from: .standard).batchSize
     }
 
     nonisolated static var compressionMethodPreference: NetworkPayloadCompressionMethod {
-        guard let saved = UserDefaults.standard.string(forKey: Preference.compressionMethodKey),
-              let method = NetworkPayloadCompressionMethod(rawValue: saved) else {
-            return Preference.defaultCompressionMethod
-        }
-        return method
+        settings(from: .standard).compression
+    }
+
+    nonisolated private static func settings(from defaults: UserDefaults) -> Settings {
+        let retentionDays = defaults.integer(forKey: Preference.retentionDaysKey)
+        let batchSize = defaults.object(forKey: Preference.batchSizeKey) as? Int ?? Preference.defaultBatchSize
+        let compression = defaults.string(forKey: Preference.compressionMethodKey)
+            .flatMap(NetworkPayloadCompressionMethod.init(rawValue:))
+        return Settings(
+            retentionDays: retentionDays > 0 ? retentionDays : Preference.defaultRetentionDays,
+            batchSize: max(1, batchSize),
+            compression: compression ?? Preference.defaultCompressionMethod
+        )
     }
 
     nonisolated static func setCompressionMethod(_ method: NetworkPayloadCompressionMethod) {
         UserDefaults.standard.set(method.rawValue, forKey: Preference.compressionMethodKey)
-    }
-
-    func activateFromPreferences() {
-        Task {
-            if Self.isPersistenceEnabledPreference {
-                await enable(
-                    retentionDays: Self.retentionDaysPreference,
-                    batchSize: Self.batchSizePreference
-                )
-            } else {
-                await disable()
-            }
+        Task { @MainActor in
+            let manager = NetworkSessionPersistenceManager.shared
+            let latest = Self.compressionMethodPreference
+            manager.settings.compression = latest
+            await manager.store.updateCompressionMethod(latest)
         }
     }
 
-    func applyFeatureEnabled(_ enabled: Bool) async {
-        if enabled {
-            await enable(
-                retentionDays: Self.retentionDaysPreference,
-                batchSize: Self.batchSizePreference
+    func activateFromPreferences() {
+        if defaults.bool(forKey: Preference.enabledKey) {
+            guard !isEnabled else { return }
+            enable()
+        } else if isEnabled {
+            disable()
+        }
+    }
+
+    func enable() {
+        defaults.set(true, forKey: Preference.enabledKey)
+        isEnabled = true
+        let saved = Self.settings(from: defaults)
+        settings = saved
+        Task {
+            await store.enable(
+                retentionDays: saved.retentionDays,
+                batchSize: saved.batchSize,
+                compressionMethod: saved.compression
             )
-        } else {
-            await disable()
         }
     }
 
     func enable(
         retentionDays: Int,
         batchSize: Int,
-        compressionMethod: NetworkPayloadCompressionMethod = Preference.defaultCompressionMethod
+        compressionMethod: NetworkPayloadCompressionMethod = NetworkSessionPersistenceManager.compressionMethodPreference
     ) async {
-        self.retentionDays = max(1, retentionDays)
-        self.batchSize = max(1, batchSize)
-        UserDefaults.standard.set(true, forKey: Preference.enabledKey)
-        UserDefaults.standard.set(self.retentionDays, forKey: Preference.retentionDaysKey)
-        UserDefaults.standard.set(self.batchSize, forKey: Preference.batchSizeKey)
-        UserDefaults.standard.set(compressionMethod.rawValue, forKey: Preference.compressionMethodKey)
-
+        saveSettings(retentionDays: retentionDays, batchSize: batchSize, compressionMethod: compressionMethod)
+        defaults.set(true, forKey: Preference.enabledKey)
         isEnabled = true
-        if writeStore == nil {
-            writeStore = await NetworkSessionPersistenceStore.make()
-        }
-        guard let writeStore else { return }
-        await writeStore.enable(
-            retentionDays: self.retentionDays,
-            batchSize: self.batchSize
+        await store.enable(
+            retentionDays: settings.retentionDays,
+            batchSize: settings.batchSize,
+            compressionMethod: settings.compression
         )
     }
 
@@ -174,146 +142,126 @@ final class NetworkSessionPersistenceManager {
             return
         }
 
-        UserDefaults.standard.set(max(1, retentionDays), forKey: Preference.retentionDaysKey)
-        UserDefaults.standard.set(max(1, batchSize), forKey: Preference.batchSizeKey)
-        UserDefaults.standard.set(compressionMethod.rawValue, forKey: Preference.compressionMethodKey)
-        self.retentionDays = Self.retentionDaysPreference
-        self.batchSize = Self.batchSizePreference
+        saveSettings(retentionDays: retentionDays, batchSize: batchSize, compressionMethod: compressionMethod)
     }
 
-    func disable() async {
-        UserDefaults.standard.set(false, forKey: Preference.enabledKey)
+    private func saveSettings(
+        retentionDays: Int, batchSize: Int, compressionMethod: NetworkPayloadCompressionMethod
+    ) {
+        settings = Settings(
+            retentionDays: max(1, retentionDays), batchSize: max(1, batchSize), compression: compressionMethod
+        )
+        defaults.set(settings.retentionDays, forKey: Preference.retentionDaysKey)
+        defaults.set(settings.batchSize, forKey: Preference.batchSizeKey)
+        defaults.set(settings.compression.rawValue, forKey: Preference.compressionMethodKey)
+    }
+
+    func disable() {
+        defaults.set(false, forKey: Preference.enabledKey)
         isEnabled = false
-        guard let writeStore else { return }
-        await writeStore.disable()
-        self.writeStore = nil
+        Task {
+            await store.disable()
+        }
     }
 
-    func persist(_ snapshot: RequestSnapshot) async {
+    func flushPendingWrites() async {
         guard isEnabled else { return }
-        guard snapshot.shouldPersist else { return }
-        guard let writeStore else { return }
-        await writeStore.persist(snapshot)
+        await store.flush()
+    }
+
+    func persist(_ capture: PendingCapture) async {
+        guard isEnabled else { return }
+        await store.persist(capture)
     }
 
     func purgeExpiredSessions(retentionDays: Int = 7) async {
-        guard let writeStore else { return }
-        await writeStore.purgeExpiredSessions(retentionDays: retentionDays)
+        guard isEnabled else { return }
+        await store.purgeExpiredSessions(retentionDays: retentionDays)
     }
 
-    func fetchSessions() async -> [SessionRecord] {
-        guard let writeStore else { return [] }
-        return await writeStore.fetchSessions()
+    func fetchSessions() async throws -> [SessionRecord] {
+        guard isEnabled else { throw HistoryError.unavailable }
+        return try await store.fetchSessions()
     }
 
     func activeSessionID() async -> UUID? {
-        guard let writeStore else { return nil }
-        return await writeStore.activeSessionID()
+        guard isEnabled else { return nil }
+        return await store.activeSessionID()
     }
 
-    func fetchRequests(for sessionID: UUID) async -> [RequestRecord] {
-        guard let writeStore else { return [] }
-        return await writeStore.fetchRequests(for: sessionID)
+    func fetchRequestSummaries(for sessionID: UUID) async throws -> [RequestSummary] {
+        guard isEnabled else { throw HistoryError.unavailable }
+        return try await store.fetchRequestSummaries(for: sessionID)
     }
 
-    func deleteSession(id: UUID) async {
-        guard let writeStore else { return }
-        await writeStore.deleteSession(id: id)
+    func fetchRequestDetail(id: UUID) async throws -> RequestRecord? {
+        guard isEnabled else { throw HistoryError.unavailable }
+        return try await store.fetchRequestDetail(id: id)
     }
 
-    func deleteAllSessions() async {
-        guard let writeStore else { return }
-        await writeStore.deleteAllSessions()
+    func fetchRequests(for sessionID: UUID) async throws -> [RequestRecord] {
+        guard isEnabled else { throw HistoryError.unavailable }
+        return try await store.fetchRequests(for: sessionID)
     }
 
-    nonisolated private static func containsFileContentType(_ value: String) -> Bool {
-        let normalized = value.lowercased()
-        let markers = [
-            "image/",
-            "video/",
-            "audio/",
-            "application/pdf",
-            "application/zip",
-            "application/x-zip-compressed",
-            "application/octet-stream",
-            "multipart/form-data",
-            "application/vnd.ms-excel",
-            "application/vnd.openxmlformats-officedocument",
-            "application/msword",
-            "application/vnd.ms-powerpoint"
-        ]
-        return markers.contains { normalized.contains($0) }
+    func fetchRequests(ids: [UUID]) async throws -> [RequestRecord] {
+        guard isEnabled else { throw HistoryError.unavailable }
+        return try await store.fetchRequests(ids: ids)
     }
 
-    nonisolated private static func encodeHeaders(_ headers: [String: String]?) -> Data? {
-        guard let headers else { return nil }
-        return try? JSONSerialization.data(withJSONObject: headers, options: [])
+    func deleteSession(id: UUID) async throws {
+        guard isEnabled else { throw HistoryError.unavailable }
+        try await store.deleteSession(id: id)
     }
 
-    nonisolated static func decodeHeaders(_ data: Data?) -> [String: Any]? {
-        guard let data else { return nil }
-        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: String] else {
-            return nil
-        }
-        return json.reduce(into: [String: Any]()) { partialResult, item in
-            partialResult[item.key] = item.value
-        }
+    func deleteAllSessions() async throws {
+        guard isEnabled else { throw HistoryError.unavailable }
+        try await store.deleteAllSessions()
     }
 
     nonisolated static func enqueuePersist(from model: HttpModel) {
-        let requestHeaders = normalizedHeaders(model.requestHeaderFields)
-        let responseHeaders = normalizedHeaders(model.responseHeaderFields)
-        let normalizedResponseHeaderLookup = lowercasedKeyHeaders(responseHeaders)
-        let mimeType = model.mineType ?? ""
-        let isWebViewSource = normalizedResponseHeaderLookup["x-debugswift-source"]?.lowercased() == "wkwebview"
-        let contentTypeValue = normalizedResponseHeaderLookup["content-type"] ?? ""
-        let contentDispositionValue = normalizedResponseHeaderLookup["content-disposition"]?.lowercased() ?? ""
-        let isFileLikeResponse =
-            containsFileContentType(mimeType) ||
-            containsFileContentType(contentTypeValue) ||
-            contentDispositionValue.contains("attachment")
-
-        let method = compressionMethodPreference
-        let snapshot = RequestSnapshot(
-            urlString: model.url?.absoluteString,
-            requestData: model.requestData?.compressedPayload(using: method),
-            responseData: model.responseData?.compressedPayload(using: method),
-            requestId: model.requestId,
-            method: model.method,
-            statusCode: model.statusCode,
-            mineType: model.mineType,
-            startTime: model.startTime,
-            endTime: model.endTime,
-            totalDuration: model.totalDuration,
-            isImage: model.isImage,
-            isEncrypted: model.isEncrypted,
-            requestHeadersData: encodeHeaders(requestHeaders),
-            responseHeadersData: encodeHeaders(responseHeaders),
-            responseHeaderLookup: normalizedResponseHeaderLookup,
-            shouldPersist: !isWebViewSource && !isFileLikeResponse,
-            errorDescriptionText: model.errorDescription,
-            errorLocalizedDescriptionText: model.errorLocalizedDescription,
-            size: model.size,
-            modelIndex: model.index
-        )
-
+        guard isPersistenceEnabledPreference,
+              let capture = makeCapture(from: model) else { return }
         Task { @MainActor in
-            await NetworkSessionPersistenceManager.shared.persist(snapshot)
+            await NetworkSessionPersistenceManager.shared.persist(capture)
         }
     }
 
-    nonisolated private static func normalizedHeaders(_ headers: [String: Any]?) -> [String: String]? {
-        guard let headers else { return nil }
-        return headers.reduce(into: [String: String]()) { partialResult, item in
-            partialResult[item.key] = String(describing: item.value)
+    private func observeBackgrounding() {
+        _ = NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in
+                await NetworkSessionPersistenceManager.shared.flushInBackground()
+            }
         }
     }
 
-    nonisolated private static func lowercasedKeyHeaders(_ headers: [String: String]?) -> [String: String] {
-        guard let headers else { return [:] }
-        return headers.reduce(into: [String: String]()) { partialResult, item in
-            partialResult[item.key.lowercased()] = item.value
+    private func flushInBackground() async {
+        guard isEnabled, backgroundTaskID == .invalid else { return }
+
+        let taskID = UIApplication.shared.beginBackgroundTask(
+            withName: "DebugSwift.NetworkSessionFlush"
+        ) {
+            MainActor.assumeIsolated {
+                NetworkSessionPersistenceManager.shared.endBackgroundTask()
+            }
         }
+        guard taskID != .invalid else {
+            await flushPendingWrites()
+            return
+        }
+
+        backgroundTaskID = taskID
+        await flushPendingWrites()
+        if backgroundTaskID == taskID { endBackgroundTask() }
+    }
+
+    private func endBackgroundTask() {
+        guard backgroundTaskID != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundTaskID)
+        backgroundTaskID = .invalid
     }
 }
-#endif

@@ -121,15 +121,40 @@ public enum NetworkPayloadCompressionMethod: String, Sendable, CaseIterable {
 }
 
 extension Data {
+    private static let payloadMagic = Data([0x44, 0x53, 0x5A, 0x31]) // "DSZ1"
+    private static let rawEscapedCodec: UInt8 = 0x00
+    private static let lzfseCodec: UInt8 = 0x01
+
     func compressedPayload(using method: NetworkPayloadCompressionMethod) -> Data {
-        guard !isEmpty, method == .lzfse else { return self }
-        guard let compressed = try? (self as NSData).compressed(using: .lzfse) as Data else { return self }
-        return Data([1]) + compressed
+        guard !isEmpty else { return self }
+
+        if method == .lzfse,
+           let compressed = try? (self as NSData).compressed(using: .lzfse) as Data,
+           Self.payloadMagic.count + 1 + compressed.count < count {
+            return Self.payloadMagic + Data([Self.lzfseCodec]) + compressed
+        }
+
+        if starts(with: Self.payloadMagic) {
+            return Self.payloadMagic + Data([Self.rawEscapedCodec]) + self
+        }
+
+        return self
     }
 
     func decompressedPayload() -> Data {
-        guard count > 1, self[0] == 1 else { return self }
-        let payload = Data(dropFirst())
-        return (try? (payload as NSData).decompressed(using: .lzfse) as Data) ?? payload
+        let headerCount = Self.payloadMagic.count + 1
+        guard count >= headerCount, starts(with: Self.payloadMagic) else { return self }
+
+        let codec = self[index(startIndex, offsetBy: Self.payloadMagic.count)]
+        let body = Data(dropFirst(headerCount))
+
+        switch codec {
+        case Self.rawEscapedCodec:
+            return body
+        case Self.lzfseCodec:
+            return (try? (body as NSData).decompressed(using: .lzfse) as Data) ?? self
+        default:
+            return self
+        }
     }
 }

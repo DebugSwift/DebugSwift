@@ -24,11 +24,7 @@ final class NetworkHelper: @unchecked Sendable {
         guard !isNetworkEnable else { return }
         isNetworkEnable = true
 
-#if canImport(SwiftData)
-        if #available(iOS 17.0, *) {
-            NetworkSessionPersistenceManager.shared.activateFromPreferences()
-        }
-#endif
+        NetworkSessionPersistenceManager.shared.activateFromPreferences()
 
         CustomHTTPProtocol.start()
         WebSocketMonitor.shared.enable()
