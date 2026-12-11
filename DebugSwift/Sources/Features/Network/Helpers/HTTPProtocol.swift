@@ -787,7 +787,7 @@ extension CustomHTTPProtocol: URLSessionTaskDelegate {
                handler(challenge, completionHandler) {
                 return
             }
-            
+
             // Forward to original delegate if available and implements the method
             if let originalDelegate = self.originalDelegate,
                originalDelegate.responds(to: #selector(URLSessionDelegate.urlSession(_:didReceive:completionHandler:))) {
@@ -817,7 +817,7 @@ extension CustomHTTPProtocol: URLSessionTaskDelegate {
                handler(challenge, completionHandler) {
                 return
             }
-            
+
             // Forward to original delegate if available and implements the method
             if let originalDelegate = self.originalDelegate as? URLSessionTaskDelegate,
                originalDelegate.responds(to: #selector(URLSessionTaskDelegate.urlSession(_:task:didReceive:completionHandler:))) {

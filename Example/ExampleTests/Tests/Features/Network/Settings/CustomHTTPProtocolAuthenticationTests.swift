@@ -5,13 +5,14 @@
 //  Created by Giovanna Micher on 08/12/26.
 //
 
+@testable import DebugSwift
 import Foundation
 import XCTest
-@testable import DebugSwift
 
 final class CustomHTTPProtocolAuthenticationTests: XCTestCase {
-
     private var recorder: Recorder!
+    // The registry stores delegates weakly, so this test retains its delegate for the duration of each case.
+    // swiftlint:disable:next weak_delegate
     private var delegate: RecordingDelegate!
     private var loadingProtocol: CustomHTTPProtocol?
 
@@ -28,7 +29,7 @@ final class CustomHTTPProtocolAuthenticationTests: XCTestCase {
         URLSessionDelegateRegistry.shared.cleanup()
         super.tearDown()
     }
-    
+
     // MARK: - Return value
 
     func testHandlerReturningTrueAnswersChallengeAndSkipsDelegate() {
@@ -96,9 +97,9 @@ final class CustomHTTPProtocolAuthenticationTests: XCTestCase {
 
     /// A handler that answers with `.useCredential` when `handles` is true, and declines otherwise
     private func setHandler(named name: String = "handler", handles: Bool) {
-        let recorder: Recorder = recorder
+        let capturedRecorder: Recorder = recorder
         DebugSwift.Network.shared.authenticationChallengeHandler = { _, completion in
-            recorder.calls.append(name)
+            capturedRecorder.calls.append(name)
             if handles { completion(.useCredential, nil) }
             return handles
         }
@@ -114,9 +115,9 @@ final class CustomHTTPProtocolAuthenticationTests: XCTestCase {
     }
 
     private func sendSessionChallenge(to urlProtocol: CustomHTTPProtocol) {
-        let recorder: Recorder = recorder
+        let capturedRecorder: Recorder = recorder
         urlProtocol.urlSession(.shared, didReceive: makeChallenge()) { disposition, _ in
-            recorder.dispositions.append(disposition)
+            capturedRecorder.dispositions.append(disposition)
         }
     }
 
@@ -155,9 +156,9 @@ private final class RecordingDelegate: NSObject, URLSessionDelegate {
     }
 
     func urlSession(
-        _ session: URLSession,
-        didReceive challenge: URLAuthenticationChallenge,
-        completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+        _: URLSession,
+        didReceive _: URLAuthenticationChallenge,
+        completionHandler: @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
     ) {
         recorder.calls.append("delegate")
         completionHandler(.cancelAuthenticationChallenge, nil)
@@ -165,7 +166,15 @@ private final class RecordingDelegate: NSObject, URLSessionDelegate {
 }
 
 private final class ChallengeSender: NSObject, URLAuthenticationChallengeSender {
-    func use(_ credential: URLCredential, for challenge: URLAuthenticationChallenge) {}
-    func continueWithoutCredential(for challenge: URLAuthenticationChallenge) {}
-    func cancel(_ challenge: URLAuthenticationChallenge) {}
+    func use(_: URLCredential, for _: URLAuthenticationChallenge) {
+        // The test sender does not need to act on credentials.
+    }
+
+    func continueWithoutCredential(for _: URLAuthenticationChallenge) {
+        // The test sender does not need to act on credentials.
+    }
+
+    func cancel(_: URLAuthenticationChallenge) {
+        // Cancellation is only recorded through the challenge disposition.
+    }
 }

@@ -3,9 +3,9 @@
 //  ExampleTests
 //
 
+@testable import DebugSwift
 import Foundation
 import XCTest
-@testable import DebugSwift
 
 final class NetworkSessionPersistenceTests: XCTestCase {
     private func makeCapture(
@@ -115,7 +115,7 @@ final class NetworkSessionPersistenceTests: XCTestCase {
         XCTAssertEqual(sessions[0].requestCount, 1)
 
         let resourceValues = try dbURL.resourceValues(forKeys: [.isExcludedFromBackupKey])
-        XCTAssertEqual(resourceValues.isExcludedFromBackup, true)
+        XCTAssertTrue(resourceValues.isExcludedFromBackup ?? false)
     }
 
     func testDeleteSessionAndDeleteAll_clearsRecords() async throws {

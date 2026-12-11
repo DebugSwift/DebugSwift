@@ -51,7 +51,7 @@ final class NetworkSessionRequestListViewModel {
         return model
     }
 
-    func loadRequests(searchQuery: String = "") async throws {
+    func loadRequests(searchQuery: String) async throws {
         let summaries = try await NetworkSessionPersistenceManager.shared.fetchRequestSummaries(for: sessionID)
         guard !Task.isCancelled else { return }
 

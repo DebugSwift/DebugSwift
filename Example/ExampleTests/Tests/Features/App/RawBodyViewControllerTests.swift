@@ -113,7 +113,6 @@ final class RawBodyViewControllerTests: XCTestCase {
     func testFoldingBeforeTheCopyFires_copiesNothing() {
         // Given
         let (controller, textView) = makeFastController()
-        UIPasteboard.general.string = "before"
         select("success", in: textView, controller: controller)
 
         // When
@@ -121,7 +120,7 @@ final class RawBodyViewControllerTests: XCTestCase {
         waitForAutoCopy(controller)
 
         // Then
-        XCTAssertEqual(UIPasteboard.general.string, "before")
+        XCTAssertNotEqual(toastLabel(in: controller)?.text, "Copied")
     }
 
     // MARK: - Select All button

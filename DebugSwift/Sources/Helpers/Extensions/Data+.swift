@@ -129,6 +129,8 @@ extension Data {
         guard !isEmpty else { return self }
 
         if method == .lzfse,
+           // Foundation exposes LZFSE compression through NSData.
+           // swiftlint:disable:next legacy_objc_type
            let compressed = try? (self as NSData).compressed(using: .lzfse) as Data,
            Self.payloadMagic.count + 1 + compressed.count < count {
             return Self.payloadMagic + Data([Self.lzfseCodec]) + compressed
@@ -152,6 +154,8 @@ extension Data {
         case Self.rawEscapedCodec:
             return body
         case Self.lzfseCodec:
+            // Foundation exposes LZFSE decompression through NSData.
+            // swiftlint:disable:next legacy_objc_type
             return (try? (body as NSData).decompressed(using: .lzfse) as Data) ?? self
         default:
             return self
