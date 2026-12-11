@@ -109,12 +109,26 @@ Add to your `Podfile`:
 pod 'DebugSwift'
 ```
 
-#### Option 2: XCFramework Distribution (Faster Builds) ⚡
-Add to your `Podfile`:
+> ⚠️ **Note:** CocoaPods Trunk hosts releases up to **0.4.0** only. Newer 1.x releases are **not** published to Trunk, so the line above will install 0.4.0, whose API differs from the one documented in this README (1.x). To install the latest release via CocoaPods, reference the Git tag:
 
 ```ruby
-pod 'DebugSwift', :http => 'https://github.com/DebugSwift/DebugSwift/releases/latest/download/DebugSwift.xcframework.zip'
+pod 'DebugSwift', :git => 'https://github.com/DebugSwift/DebugSwift.git', :tag => '1.21.0'
 ```
+
+#### Option 2: Prebuilt Binary Distribution (Faster Builds) ⚡
+Each release also ships a prebuilt static-library bundle. The asset is named **`DebugSwift-StaticLibraries.zip`** (note: the file is *not* available as `DebugSwift.xcframework.zip`):
+
+```ruby
+# ⚠️ Do NOT use this as a pod :http URL — the zip contains bare static
+# libraries (.a) plus .swiftmodule bundles without headers, so CocoaPods
+# cannot consume it directly. Download it manually instead:
+# https://github.com/DebugSwift/DebugSwift/releases/download/1.21.0/DebugSwift-StaticLibraries.zip
+```
+
+Manual integration steps:
+1. Download and unzip the bundle.
+2. Link the appropriate `libDebugSwift-<device|simulator>.a` per SDK and add the matching `.swiftmodule` directory to **Swift Import Paths** (`SWIFT_INCLUDE_PATHS`), or repackage both slices into a standard `DebugSwift.xcframework` yourself.
+3. Be aware that prebuilt `.swiftmodule` bundles are compiler-version dependent: they may fail to load ("module was compiled with an incompatible version") when built with a different Xcode toolchain than the one used for the release. If that happens, fall back to Option 1 with a Git tag (source build), or SPM.
 
 ### 🍎 Apple Silicon Support
 
@@ -258,17 +272,19 @@ If you encounter build errors like `error unsupported Swift architecture` or `De
 Ensure you're using the latest version of DebugSwift which includes full Apple Silicon support:
 
 ```ruby
-# CocoaPods
-pod 'DebugSwift', '~> 1.8.1'
+# CocoaPods (Trunk only hosts up to 0.4.0 — reference the Git tag for 1.x):
+pod 'DebugSwift', :git => 'https://github.com/DebugSwift/DebugSwift.git', :tag => '1.21.0'
 
-# Swift Package Manager - update to latest
+# Swift Package Manager — update to the latest tag:
+.package(url: "https://github.com/DebugSwift/DebugSwift.git", from: "1.0.0")
 ```
 
-#### Solution 2: Use XCFramework Distribution (Recommended)
-For faster builds and guaranteed architecture compatibility:
+#### Solution 2: Use Prebuilt Binary Distribution (Faster Builds)
+For faster builds and guaranteed architecture compatibility, download the release asset **`DebugSwift-StaticLibraries.zip`** and integrate it manually — see [Option 2](#option-2-prebuilt-binary-distribution-faster-builds-) under Installation & Setup. Note that prebuilt `.swiftmodule` bundles may be rejected by newer Swift toolchains; in that case use the Git-tag source build above instead:
 
 ```ruby
-pod 'DebugSwift', :http => 'https://github.com/DebugSwift/DebugSwift/releases/latest/download/DebugSwift.xcframework.zip'
+# The old :http URL no longer exists (404):
+# https://github.com/DebugSwift/DebugSwift/releases/latest/download/DebugSwift.xcframework.zip
 ```
 
 #### Solution 3: Remove Architecture Exclusions
