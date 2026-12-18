@@ -885,10 +885,8 @@ extension CustomHTTPProtocol: URLSessionDataDelegate {
             var sanitizedHeaders = headers.filter { key, _ in
                 !strippedKeys.contains(key.lowercased())
             }
-            let isBodiless = targetRequest.httpMethod?.uppercased() == "HEAD"
-                || statusCode == 204
-                || statusCode == 304
-            if !isBodiless {
+            let isHeadRequest = targetRequest.httpMethod?.uppercased() == "HEAD"
+            if !isHeadRequest && !editedData.isEmpty {
                 sanitizedHeaders["Content-Length"] = "\(editedData.count)"
             }
 

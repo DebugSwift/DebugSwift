@@ -124,41 +124,32 @@ final class NetworkBreakpointListState {
 
     private init() {}
 
-    func mutateRules(_ transform: @escaping @Sendable (inout [NetworkBreakpointRule]) -> Void) {
-        NetworkBreakpointManager.shared.mutateRules(transform)
+    func upsertRule(_ rule: NetworkBreakpointRule) {
+        NetworkBreakpointManager.shared.upsertRule(rule)
+    }
+
+    func deleteRule(id: UUID) {
+        NetworkBreakpointManager.shared.deleteRule(id: id)
+    }
+
+    func toggleRule(id: UUID) {
+        NetworkBreakpointManager.shared.toggleRule(id: id)
     }
 
     func toggleRule(url: URL?, fallbackPattern: String, method: HTTPMethod?) {
-        let trimmedPattern = fallbackPattern.trimmingCharacters(in: .whitespacesAndNewlines)
-        mutateRules { updated in
-            if let exactIndex = updated.firstIndex(where: {
-                $0.urlPattern == fallbackPattern
-                    && $0.httpMethod == method
-                    && !$0.urlPattern.contains("*")
-                    && !$0.urlPattern.contains("?")
-            }) {
-                updated.remove(at: exactIndex)
-            } else if let activeBroadIndex = updated.firstIndex(where: {
-                $0.isEnabled && Self.matches($0, url: url, fallbackPattern: fallbackPattern, method: method)
-            }) {
-                updated[activeBroadIndex].isEnabled = false
-            } else if let disabledBroadIndex = updated.firstIndex(where: {
-                Self.matches($0, url: url, fallbackPattern: fallbackPattern, method: method)
-            }) {
-                updated[disabledBroadIndex].isEnabled = true
-            } else {
-                guard !trimmedPattern.isEmpty else { return }
-                updated.insert(NetworkBreakpointRule(urlPattern: trimmedPattern, httpMethod: method), at: 0)
-            }
-        }
+        NetworkBreakpointManager.shared.toggleRule(url: url, fallbackPattern: fallbackPattern, method: method)
+    }
+
+    func clearRules() {
+        NetworkBreakpointManager.shared.clearRules()
     }
 
     func ribbonState(url: URL?, fallbackPattern: String, method: HTTPMethod?) -> BreakpointRibbonState {
         let currentRules = rules
         let matchedRule = currentRules.first(where: {
-            $0.isEnabled && Self.matches($0, url: url, fallbackPattern: fallbackPattern, method: method)
+            $0.isEnabled && NetworkBreakpointManager.ruleMatches($0, url: url, fallbackPattern: fallbackPattern, method: method)
         }) ?? currentRules.first(where: {
-            Self.matches($0, url: url, fallbackPattern: fallbackPattern, method: method)
+            NetworkBreakpointManager.ruleMatches($0, url: url, fallbackPattern: fallbackPattern, method: method)
         })
 
         guard let rule = matchedRule else {
@@ -166,27 +157,5 @@ final class NetworkBreakpointListState {
         }
         guard isGlobalEnabled else { return .muted }
         return rule.isEnabled ? .active : .disabled
-    }
-
-    private nonisolated static func matches(
-        _ rule: NetworkBreakpointRule,
-        url: URL?,
-        fallbackPattern: String,
-        method: HTTPMethod?
-    ) -> Bool {
-        if let ruleMethod = rule.httpMethod, ruleMethod != method {
-            return false
-        }
-        if rule.urlPattern == fallbackPattern {
-            return true
-        }
-        guard let url else { return false }
-        let strategy: URLPatternMatchStrategy = rule.urlPattern.contains("://") ? .full : .contains
-        let queryStrategy: URLQueryPatternMatchStrategy = rule.urlPattern.contains("?") ? .subset : .ignore
-        return url.matches(
-            wildcardPattern: rule.urlPattern,
-            strategy: strategy,
-            queryStrategy: queryStrategy
-        )
     }
 }
