@@ -73,6 +73,7 @@ final class NetworkStatsHeaderView: UIView {
             )
             metric.valueLabel.textAlignment = .center
             metric.valueLabel.adjustsFontForContentSizeCategory = true
+            metric.valueLabel.adjustsFontSizeToFitWidth = true
             metric.valueLabel.minimumScaleFactor = 0.75
             metric.valueLabel.accessibilityLabel = metric.title
 
