@@ -25,6 +25,9 @@ final class NetworkBreakpointMiniBarView: UIView {
     private let chevronImageView = UIImageView()
     private let executeButton = UIButton(type: .system)
 
+    private var currentMethod = "GET"
+    private var currentPhase: BreakpointPhase = .request
+    private var isModifiedSnapshot = false
     private var currentRemainingSeconds = 60
     private var totalSeconds = 60
 
@@ -57,6 +60,7 @@ final class NetworkBreakpointMiniBarView: UIView {
 
     static func show(
         snapshot: NetworkBreakpointSheetViewController.Snapshot,
+        isModified: Bool = false,
         totalSeconds: Int = 60,
         onExpand: @escaping () -> Void,
         onExecute: @escaping () -> Void,
@@ -91,7 +95,7 @@ final class NetworkBreakpointMiniBarView: UIView {
             isNew = true
         }
 
-        bar.configure(snapshot: snapshot, totalSeconds: totalSeconds)
+        bar.configure(snapshot: snapshot, isModified: isModified, totalSeconds: totalSeconds)
         bar.onExpand = onExpand
         bar.onExecute = onExecute
         bar.onCancel = onCancel
@@ -121,6 +125,11 @@ final class NetworkBreakpointMiniBarView: UIView {
     static func hide() {
         guard let bar = activeBar else { return }
         activeBar = nil
+        bar.isUserInteractionEnabled = false
+        bar.onExpand = nil
+        bar.onExecute = nil
+        bar.onCancel = nil
+        bar.onAbort = nil
         bar.borderProgressLayer.removeAnimation(forKey: progressAnimationKey)
 
         let finish: (Bool) -> Void = { _ in bar.removeFromSuperview() }
@@ -140,17 +149,49 @@ final class NetworkBreakpointMiniBarView: UIView {
         }
     }
 
-    func configure(snapshot: NetworkBreakpointSheetViewController.Snapshot, totalSeconds: Int = 60) {
+    static func updateCountdown(_ remainingSeconds: Int) {
+        activeBar?.applyCountdown(remainingSeconds)
+    }
+
+    func configure(
+        snapshot: NetworkBreakpointSheetViewController.Snapshot,
+        isModified: Bool = false,
+        totalSeconds: Int = 60
+    ) {
         self.totalSeconds = max(1, totalSeconds)
         self.currentRemainingSeconds = max(0, snapshot.remainingSeconds)
+        self.currentMethod = snapshot.method.uppercased()
+        self.currentPhase = snapshot.phase
+        self.isModifiedSnapshot = isModified
 
         ribbonImageView.image = BreakpointRibbonState.active.iconImage()
         endpointLabel.text = snapshot.endpoint
-
-        let parts = [snapshot.method.uppercased(), snapshot.phase.rawValue, "\(currentRemainingSeconds)s"]
-        subtitleLabel.text = parts.joined(separator: " · ")
-
+        updateSubtitleAndStrokeColor()
         startBorderCountdownAnimation()
+    }
+
+    private func applyCountdown(_ remainingSeconds: Int) {
+        currentRemainingSeconds = max(0, remainingSeconds)
+        updateSubtitleAndStrokeColor()
+    }
+
+    private func updateSubtitleAndStrokeColor() {
+        var parts = [currentMethod, currentPhase.rawValue, "\(currentRemainingSeconds)s"]
+        if isModifiedSnapshot {
+            parts.append("Modified")
+        }
+        subtitleLabel.text = parts.joined(separator: " · ")
+        borderProgressLayer.strokeColor = countdownStrokeColor().cgColor
+    }
+
+    private func countdownStrokeColor() -> UIColor {
+        if currentRemainingSeconds <= 5 {
+            return .systemRed
+        } else if currentRemainingSeconds <= 10 {
+            return .systemOrange
+        } else {
+            return DebugSwiftTheme.Colors.success
+        }
     }
 
     private func startBorderCountdownAnimation() {
@@ -159,15 +200,7 @@ final class NetworkBreakpointMiniBarView: UIView {
         let progress = CGFloat(currentRemainingSeconds) / CGFloat(totalSeconds)
         let clamped = max(0, min(1, progress))
 
-        let strokeColor: UIColor
-        if currentRemainingSeconds <= 5 {
-            strokeColor = .systemRed
-        } else if currentRemainingSeconds <= 10 {
-            strokeColor = .systemOrange
-        } else {
-            strokeColor = DebugSwiftTheme.Colors.success
-        }
-        borderProgressLayer.strokeColor = strokeColor.cgColor
+        borderProgressLayer.strokeColor = countdownStrokeColor().cgColor
         borderProgressLayer.strokeEnd = clamped
 
         guard currentRemainingSeconds > 0 else { return }
