@@ -44,6 +44,8 @@ public enum DebugSwiftBetaFeature: String, CaseIterable {
     /// AI agent can pull from the simulator/device. See
     /// https://github.com/DebugSwift/skills/blob/main/skills/swift-agent-debug-log/SKILL.md
     case agentDebugLog
+    /// Pauses matching HTTP requests and responses for live inspection and editing.
+    case networkBreakpoints
 }
 
 @available(*, deprecated, renamed: "DebugSwiftFeature", message: "Use now DebugSwiftFeature")

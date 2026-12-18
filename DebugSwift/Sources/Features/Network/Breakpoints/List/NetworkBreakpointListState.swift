@@ -11,9 +11,20 @@ import Foundation
 final class NetworkBreakpointListState {
     static let shared = NetworkBreakpointListState()
 
+    var isBetaEnabled: Bool {
+        FeatureHandling.enabledBetaFeatures.contains(.networkBreakpoints)
+    }
+
     var isGlobalEnabled: Bool {
-        get { NetworkBreakpointManager.shared.isGlobalEnabled }
-        set { NetworkBreakpointManager.shared.isGlobalEnabled = newValue }
+        get { isBetaEnabled && NetworkBreakpointManager.shared.isGlobalEnabled }
+        set {
+            guard isBetaEnabled else {
+                NetworkBreakpointManager.shared.setBetaEnabled(false)
+                return
+            }
+            NetworkBreakpointManager.shared.setBetaEnabled(true)
+            NetworkBreakpointManager.shared.isGlobalEnabled = newValue
+        }
     }
 
     var rules: [NetworkBreakpointRule] {

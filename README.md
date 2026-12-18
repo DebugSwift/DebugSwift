@@ -51,6 +51,7 @@ DebugSwift
 - **Smart Content:** Automatic JSON formatting with syntax highlighting
 - **Encryption Support:** Automatic decryption of encrypted API responses with AES-256/128 and custom decryptors
 - **Response Modifier:** Mock or modify any API responses in real time. Adjust the response body and status based on URL or patterns, enable or disable rules individually, import/export configurations via CSV, body editor, and generate rules from live network traffic.
+- **Network Breakpoints (Beta):** Pause and edit live HTTP requests and responses (status code, headers, JSON body) with wildcard URL rules, a traffic-list toggle shortcut, and a minimizable countdown mini bar.
 
 ### ⚡ Performance
 - **Real-time Metrics:** Monitor CPU, memory, and FPS in real-time
@@ -592,7 +593,8 @@ debugSwift.setup(
 debugSwift.setup(
     enableBetaFeatures: [
         .swiftUIRenderTracking,      // Enable experimental SwiftUI render tracking
-        .networkSessionPersistence   // Enable experimental network session history
+        .networkSessionPersistence,  // Enable experimental network session history
+        .networkBreakpoints          // Enable experimental live HTTP request/response breakpoints
     ]
 )
 ```
@@ -703,6 +705,20 @@ DebugSwift.Network.configureSessionHistory(retentionDays: 14, batchSize: 1)
 ```
 
 After enabled, the Session History menu appears in the top toolbar. DebugSwift shows all captured network sessions within the retention period(default: 7 days), and you can directly import a full session into Response Modifier rules to mock the complete API state from that session.
+
+### Network Breakpoints (Beta)
+
+⚠️ **Beta Feature**: Network breakpoints are experimental and must be enabled explicitly.
+
+```swift
+debugSwift.setup(enableBetaFeatures: [.networkBreakpoints])
+```
+
+Once enabled in `setup`, the breakpoint toggle shortcut appears in the Network traffic list (tap to toggle global breakpoints on/off, long-press to manage rules) and the **Breakpoints** section appears in **Network → Injection Settings**. Global interception stays off by default until toggled on.
+
+- **Rule matching**: Wildcard URL patterns (`*`, `?`), optional HTTP method filter, and independent **Request** / **Response** phase switches, persisted across launches.
+- **Live editing**: Pause matching traffic in a FIFO queue to edit HTTP status codes, headers, and UTF-8/JSON bodies (binary payloads are preserved read-only), then **Execute**, **Cancel**, **Abort**, or **Reset**.
+- **Floating Mini Bar**: Minimize an active breakpoint sheet into a floating bar with a live 60-second auto-resume countdown and quick actions.
 
 ---
 
