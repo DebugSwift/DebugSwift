@@ -167,7 +167,8 @@ final class NetworkDebugSettingsController: BaseTableController {
         }
 
         let nav = UINavigationController(rootViewController: editor)
-        present(nav, animated: true)
+        let presenter: UIViewController? = WindowManager.rootNavigation?.presentedViewController ?? WindowManager.rootNavigation ?? self
+        presenter?.present(nav, animated: true)
     }
 
     @objc private func addRuleTapped() {

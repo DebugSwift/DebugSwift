@@ -7,7 +7,7 @@
 
 import UIKit
 
-enum BreakpointPhase: String {
+enum BreakpointPhase: String, Sendable {
     case request = "REQ"
     case response = "RES"
 
@@ -19,14 +19,22 @@ enum BreakpointPhase: String {
     }
 }
 
-enum BreakpointRibbonState {
+enum BreakpointRibbonState: Hashable {
     case none
     case active
     case disabled
     case muted
 
-    func iconImage(size: CGSize = CGSize(width: 22, height: 13)) -> UIImage {
-        UIGraphicsImageRenderer(size: size).image { _ in
+    private static let defaultSize = CGSize(width: 22, height: 13)
+    @MainActor private static var cachedIcons: [BreakpointRibbonState: UIImage] = [:]
+
+    @MainActor
+    func iconImage(size: CGSize = BreakpointRibbonState.defaultSize) -> UIImage {
+        if size == Self.defaultSize, let cached = Self.cachedIcons[self] {
+            return cached
+        }
+
+        let image = UIGraphicsImageRenderer(size: size).image { _ in
             let rect = CGRect(origin: .zero, size: size).insetBy(dx: 0.75, dy: 0.75)
             let tip: CGFloat = 4.5
             let r: CGFloat = 2.0
@@ -64,10 +72,15 @@ enum BreakpointRibbonState {
                 path.stroke()
             }
         }.withRenderingMode(.alwaysOriginal)
+
+        if size == Self.defaultSize {
+            Self.cachedIcons[self] = image
+        }
+        return image
     }
 }
 
-struct NetworkBreakpointRule: Equatable, Sendable {
+struct NetworkBreakpointRule: Codable, Equatable, Sendable {
     let id: UUID
     var urlPattern: String
     var httpMethod: HTTPMethod?
@@ -99,17 +112,26 @@ struct NetworkBreakpointRule: Equatable, Sendable {
 final class NetworkBreakpointListState {
     static let shared = NetworkBreakpointListState()
 
-    var isGlobalEnabled = false
-    var rules: [NetworkBreakpointRule] = []
+    var isGlobalEnabled: Bool {
+        get { NetworkBreakpointManager.shared.isGlobalEnabled }
+        set { NetworkBreakpointManager.shared.isGlobalEnabled = newValue }
+    }
+
+    var rules: [NetworkBreakpointRule] {
+        get { NetworkBreakpointManager.shared.rules }
+        set { NetworkBreakpointManager.shared.setRules(newValue) }
+    }
 
     private init() {}
 
     func toggleRule(urlPattern: String, method: HTTPMethod?) {
-        if let index = rules.firstIndex(where: { $0.urlPattern == urlPattern && $0.httpMethod == method }) {
-            rules.remove(at: index)
+        var updated = rules
+        if let index = updated.firstIndex(where: { $0.urlPattern == urlPattern && $0.httpMethod == method }) {
+            updated.remove(at: index)
         } else {
-            rules.insert(NetworkBreakpointRule(urlPattern: urlPattern, httpMethod: method), at: 0)
+            updated.insert(NetworkBreakpointRule(urlPattern: urlPattern, httpMethod: method), at: 0)
         }
+        rules = updated
     }
 
     func ribbonState(urlPattern: String, method: HTTPMethod?) -> BreakpointRibbonState {

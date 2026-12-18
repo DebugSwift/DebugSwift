@@ -15,15 +15,12 @@ final class NetworkBreakpointSheetViewController: UITableViewController {
 
     struct Snapshot: Sendable {
         var phase: BreakpointPhase
-        var ruleName: String
         var method: String
         var endpoint: String
         var statusCode: Int?
         var headers: [HeaderItem]
         var body: String
         var remainingSeconds: Int
-        var queueTitles: [String]
-        var currentQueueIndex: Int
     }
 
     private enum Section: Int {
@@ -36,7 +33,6 @@ final class NetworkBreakpointSheetViewController: UITableViewController {
     var onCancel: (() -> Void)?
     var onAbort: (() -> Void)?
     var onMinimize: (() -> Void)?
-    var onSelectQueueIndex: ((Int) -> Void)?
 
     private var originalSnapshot: Snapshot
     private var snapshot: Snapshot
@@ -44,6 +40,7 @@ final class NetworkBreakpointSheetViewController: UITableViewController {
 
     private let statusCodeField = UITextField()
     private let bodyTextView = UITextView()
+    private weak var overviewDetailLabel: UILabel?
     private let codeFont = UIFontMetrics(forTextStyle: .footnote).scaledFont(
         for: .monospacedSystemFont(ofSize: 13, weight: .regular)
     )
@@ -97,8 +94,23 @@ final class NetworkBreakpointSheetViewController: UITableViewController {
 
     func updateCountdown(_ remainingSeconds: Int) {
         snapshot.remainingSeconds = remainingSeconds
-        if tableView.numberOfSections > 0 {
-            tableView.reloadRows(at: [IndexPath(row: 0, section: Section.overview.rawValue)], with: .none)
+        if let label = overviewDetailLabel {
+            applyOverviewSubtitle(to: label)
+        }
+    }
+
+    private func applyOverviewSubtitle(to label: UILabel?) {
+        let seconds = max(0, snapshot.remainingSeconds)
+        let timeText = seconds <= 10 ? "Auto-resume in \(seconds)s" : "\(seconds)s"
+        var meta = [snapshot.method.uppercased(), snapshot.phase.rawValue, timeText]
+        if isModified { meta.append("Modified") }
+        label?.text = meta.joined(separator: " · ")
+        if seconds <= 5 {
+            label?.textColor = .systemRed
+        } else if seconds <= 10 {
+            label?.textColor = .systemOrange
+        } else {
+            label?.textColor = isModified ? .systemYellow : .secondaryLabel
         }
     }
 
@@ -185,7 +197,7 @@ final class NetworkBreakpointSheetViewController: UITableViewController {
     // MARK: - Refresh
 
     private func refreshAllUI() {
-        updateTitleAndQueueMenu()
+        title = snapshot.phase == .request ? "Edit Request" : "Edit Response"
         applyHighlightedBody(snapshot.body)
         tableView.reloadData()
     }
@@ -201,29 +213,6 @@ final class NetworkBreakpointSheetViewController: UITableViewController {
                 string: text,
                 attributes: [.font: codeFont, .foregroundColor: UIColor.label]
             )
-        }
-    }
-
-    private func updateTitleAndQueueMenu() {
-        let baseTitle = snapshot.phase == .request ? "Edit Request" : "Edit Response"
-        let hasQueue = snapshot.queueTitles.count > 1
-
-        if #available(iOS 16.0, *) {
-            title = hasQueue ? "\(baseTitle) (\(snapshot.currentQueueIndex + 1)/\(snapshot.queueTitles.count))" : baseTitle
-            navigationItem.titleMenuProvider = hasQueue ? { [weak self] _ in
-                guard let self else { return nil }
-                let actions = self.snapshot.queueTitles.enumerated().map { index, itemTitle in
-                    UIAction(
-                        title: itemTitle,
-                        state: index == self.snapshot.currentQueueIndex ? .on : .off
-                    ) { [weak self] _ in
-                        self?.onSelectQueueIndex?(index)
-                    }
-                }
-                return UIMenu(title: "Paused Queue", children: actions)
-            } : nil
-        } else {
-            title = baseTitle
         }
     }
 
@@ -359,18 +348,8 @@ final class NetworkBreakpointSheetViewController: UITableViewController {
                 cell.textLabel?.numberOfLines = 2
                 cell.textLabel?.lineBreakMode = .byTruncatingHead
 
-                let seconds = max(0, snapshot.remainingSeconds)
-                let timeText = seconds <= 10 ? "Auto-resume in \(seconds)s" : "\(seconds)s"
-                var meta = [snapshot.method.uppercased(), snapshot.phase.rawValue, timeText]
-                if isModified { meta.append("Modified") }
-                cell.detailTextLabel?.text = meta.joined(separator: " · ")
-                if seconds <= 5 {
-                    cell.detailTextLabel?.textColor = .systemRed
-                } else if seconds <= 10 {
-                    cell.detailTextLabel?.textColor = .systemOrange
-                } else {
-                    cell.detailTextLabel?.textColor = isModified ? .systemYellow : .secondaryLabel
-                }
+                overviewDetailLabel = cell.detailTextLabel
+                applyOverviewSubtitle(to: cell.detailTextLabel)
 
                 if isModified {
                     let resetButton = UIButton(type: .system)

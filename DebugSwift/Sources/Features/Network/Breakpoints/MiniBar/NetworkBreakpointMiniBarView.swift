@@ -147,10 +147,7 @@ final class NetworkBreakpointMiniBarView: UIView {
         ribbonImageView.image = BreakpointRibbonState.active.iconImage()
         endpointLabel.text = snapshot.endpoint
 
-        var parts = [snapshot.method.uppercased(), snapshot.phase.rawValue, "\(currentRemainingSeconds)s"]
-        if snapshot.queueTitles.count > 1 {
-            parts.append("\(snapshot.queueTitles.count) queued")
-        }
+        let parts = [snapshot.method.uppercased(), snapshot.phase.rawValue, "\(currentRemainingSeconds)s"]
         subtitleLabel.text = parts.joined(separator: " · ")
 
         startBorderCountdownAnimation()
@@ -250,19 +247,38 @@ final class NetworkBreakpointMiniBarView: UIView {
 
         let playConfig = UIImage.SymbolConfiguration(pointSize: 11, weight: .bold)
         executeButton.translatesAutoresizingMaskIntoConstraints = false
-        executeButton.setImage(UIImage(systemName: "play.fill", withConfiguration: playConfig), for: .normal)
-        executeButton.setTitle(" Execute", for: .normal)
-        executeButton.tintColor = .white
-        executeButton.setTitleColor(.white, for: .normal)
-        executeButton.titleLabel?.font = UIFontMetrics(forTextStyle: .footnote).scaledFont(
-            for: .systemFont(ofSize: 13, weight: .semibold)
-        )
-        executeButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        executeButton.backgroundColor = DebugSwiftTheme.Colors.accent
-        executeButton.layer.cornerRadius = 22
-        executeButton.layer.cornerCurve = .continuous
-        executeButton.clipsToBounds = true
-        executeButton.contentEdgeInsets = UIEdgeInsets(top: 10, left: 14, bottom: 10, right: 14)
+        if #available(iOS 15.0, *) {
+            var config = UIButton.Configuration.filled()
+            config.title = "Execute"
+            config.image = UIImage(systemName: "play.fill", withConfiguration: playConfig)
+            config.imagePadding = 6
+            config.baseBackgroundColor = DebugSwiftTheme.Colors.accent
+            config.baseForegroundColor = .white
+            config.cornerStyle = .capsule
+            config.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14)
+            config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+                var outgoing = incoming
+                outgoing.font = UIFontMetrics(forTextStyle: .footnote).scaledFont(
+                    for: .systemFont(ofSize: 13, weight: .semibold)
+                )
+                return outgoing
+            }
+            executeButton.configuration = config
+        } else {
+            executeButton.setImage(UIImage(systemName: "play.fill", withConfiguration: playConfig), for: .normal)
+            executeButton.setTitle(" Execute", for: .normal)
+            executeButton.tintColor = .white
+            executeButton.setTitleColor(.white, for: .normal)
+            executeButton.titleLabel?.font = UIFontMetrics(forTextStyle: .footnote).scaledFont(
+                for: .systemFont(ofSize: 13, weight: .semibold)
+            )
+            executeButton.titleLabel?.adjustsFontForContentSizeCategory = true
+            executeButton.backgroundColor = DebugSwiftTheme.Colors.accent
+            executeButton.layer.cornerRadius = 22
+            executeButton.layer.cornerCurve = .continuous
+            executeButton.clipsToBounds = true
+            executeButton.contentEdgeInsets = UIEdgeInsets(top: 10, left: 14, bottom: 10, right: 14)
+        }
         executeButton.setContentHuggingPriority(.required, for: .horizontal)
         executeButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         executeButton.addTarget(self, action: #selector(executeTapped), for: .touchUpInside)
