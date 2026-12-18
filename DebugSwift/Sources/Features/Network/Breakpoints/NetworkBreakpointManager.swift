@@ -51,6 +51,7 @@ final class NetworkBreakpointManager: @unchecked Sendable {
     private let stateQueue = DispatchQueue(label: "com.debugswift.breakpoint.state", attributes: .concurrent)
     private let persistenceQueue = DispatchQueue(label: "com.debugswift.breakpoint.persistence", qos: .utility)
 
+    private var _isBetaEnabled = false
     private var _isGlobalEnabled = false
     private var _rules: [NetworkBreakpointRule] = []
     private var didLoadPersistedRules = false
@@ -66,10 +67,27 @@ final class NetworkBreakpointManager: @unchecked Sendable {
 
     // MARK: - Rule Store & Persistence
 
+    var isBetaEnabled: Bool {
+        stateQueue.sync { _isBetaEnabled }
+    }
+
+    func setBetaEnabled(_ enabled: Bool) {
+        stateQueue.sync(flags: .barrier) {
+            _isBetaEnabled = enabled
+            if !enabled {
+                _isGlobalEnabled = false
+            }
+        }
+    }
+
     var isGlobalEnabled: Bool {
-        get { stateQueue.sync { _isGlobalEnabled } }
+        get { stateQueue.sync { _isBetaEnabled && _isGlobalEnabled } }
         set {
             stateQueue.sync(flags: .barrier) {
+                guard _isBetaEnabled else {
+                    _isGlobalEnabled = false
+                    return
+                }
                 if newValue {
                     ensurePersistedRulesLoadedLocked()
                 }
@@ -197,7 +215,7 @@ final class NetworkBreakpointManager: @unchecked Sendable {
 
     func matchingRule(for request: URLRequest) -> NetworkBreakpointRule? {
         let snapshotRules: [NetworkBreakpointRule]? = stateQueue.sync {
-            guard _isGlobalEnabled else { return nil }
+            guard _isBetaEnabled, _isGlobalEnabled else { return nil }
             return _rules
         }
         guard let snapshotRules, let url = request.url else { return nil }

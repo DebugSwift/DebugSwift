@@ -34,7 +34,12 @@ class FeatureBaseTests: XCTestCase {
 
     func testDebugSwiftBetaFeature_allCases() {
         // Given
-        let expectedCases: [DebugSwiftBetaFeature] = [.swiftUIRenderTracking, .networkSessionPersistence, .agentDebugLog]
+        let expectedCases: [DebugSwiftBetaFeature] = [
+            .swiftUIRenderTracking,
+            .networkSessionPersistence,
+            .agentDebugLog,
+            .networkBreakpoints
+        ]
 
         // When
         let allCases = DebugSwiftBetaFeature.allCases

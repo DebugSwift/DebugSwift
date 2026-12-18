@@ -330,6 +330,7 @@ final class NetworkViewController: BaseController, MainFeatureType {
 
     @objc private func toggleNetworkBreakpoints() {
         let state = NetworkBreakpointListState.shared
+        guard state.isBetaEnabled else { return }
         state.isGlobalEnabled.toggle()
         UISelectionFeedbackGenerator().selectionChanged()
         updateBreakpointToggleAppearance(animated: true)
@@ -338,12 +339,18 @@ final class NetworkViewController: BaseController, MainFeatureType {
     }
 
     private func showNetworkBreakpointSettings() {
+        guard NetworkBreakpointListState.shared.isBetaEnabled else { return }
         let controller = NetworkDebugSettingsController()
         navigationController?.pushViewController(controller, animated: true)
     }
 
     private func updateBreakpointToggleAppearance(animated: Bool = false) {
-        let isEnabled = NetworkBreakpointListState.shared.isGlobalEnabled
+        let state = NetworkBreakpointListState.shared
+        let isBetaEnabled = state.isBetaEnabled
+        breakpointToggleButton.isHidden = currentMode != .http || !isBetaEnabled
+        guard isBetaEnabled else { return }
+
+        let isEnabled = state.isGlobalEnabled
         let applyAppearance = {
             let iconState: BreakpointRibbonState = isEnabled ? .active : .none
             self.breakpointToggleButton.setImage(iconState.iconImage(), for: .normal)
@@ -437,9 +444,10 @@ final class NetworkViewController: BaseController, MainFeatureType {
     
     private func updateVisibilityForMode() {
         let showsHTTPControls = currentMode != .websocket
+        let showsBreakpoints = currentMode == .http && NetworkBreakpointListState.shared.isBetaEnabled
         statsHeaderView.isHidden = !showsHTTPControls
         httpActionsStackView.isHidden = !showsHTTPControls
-        breakpointToggleButton.isHidden = currentMode != .http
+        breakpointToggleButton.isHidden = !showsBreakpoints
         filterButton.isHidden = !showsHTTPControls
 
         tableTopToStatsConstraint?.isActive = showsHTTPControls

@@ -11,17 +11,23 @@ import XCTest
 @MainActor
 final class FeatureHandlingBetaTests: XCTestCase {
 
+    private var originalBreakpointRules: [NetworkBreakpointRule] = []
+
     override func setUp() {
         super.setUp()
+        originalBreakpointRules = NetworkBreakpointManager.shared.rules
         // Reset to default state
         FeatureHandling.enabledBetaFeatures = []
         UIView.disableSwiftUIRenderTracking()
+        NetworkBreakpointManager.shared.setBetaEnabled(false)
     }
     
     override func tearDown() {
         // Clean up after tests
         FeatureHandling.enabledBetaFeatures = []
         UIView.disableSwiftUIRenderTracking()
+        NetworkBreakpointManager.shared.setBetaEnabled(false)
+        NetworkBreakpointManager.shared.setRules(originalBreakpointRules)
         super.tearDown()
     }
 
@@ -55,5 +61,51 @@ final class FeatureHandlingBetaTests: XCTestCase {
         
         // Then
         XCTAssertFalse(FeatureHandling.enabledBetaFeatures.contains(.swiftUIRenderTracking), "SwiftUI render tracking beta feature should not be enabled")
+    }
+
+    func testNetworkBreakpointsDisabledByDefault() throws {
+        let url = try XCTUnwrap(URL(string: "https://api.example.com/users"))
+        let request = URLRequest(url: url)
+        NetworkBreakpointManager.shared.setRules([
+            NetworkBreakpointRule(urlPattern: "api.example.com/users")
+        ])
+
+        NetworkBreakpointListState.shared.isGlobalEnabled = true
+
+        XCTAssertFalse(NetworkBreakpointListState.shared.isBetaEnabled)
+        XCTAssertFalse(NetworkBreakpointManager.shared.isBetaEnabled)
+        XCTAssertFalse(NetworkBreakpointListState.shared.isGlobalEnabled)
+        XCTAssertNil(NetworkBreakpointManager.shared.matchingRule(for: request))
+
+        let settingsController = NetworkInjectionSettingsController()
+        XCTAssertEqual(settingsController.numberOfSections(in: settingsController.tableView), 3)
+    }
+
+    func testNetworkBreakpointsBetaUnlockKeepsGlobalToggleOffByDefault() throws {
+        let url = try XCTUnwrap(URL(string: "https://api.example.com/users"))
+        let request = URLRequest(url: url)
+        NetworkBreakpointManager.shared.setRules([
+            NetworkBreakpointRule(urlPattern: "api.example.com/users")
+        ])
+
+        FeatureHandling.enabledBetaFeatures = [.networkBreakpoints]
+        NetworkBreakpointManager.shared.setBetaEnabled(true)
+
+        XCTAssertTrue(NetworkBreakpointListState.shared.isBetaEnabled)
+        XCTAssertTrue(NetworkBreakpointManager.shared.isBetaEnabled)
+        XCTAssertFalse(NetworkBreakpointListState.shared.isGlobalEnabled)
+        XCTAssertNil(NetworkBreakpointManager.shared.matchingRule(for: request))
+
+        let settingsController = NetworkInjectionSettingsController()
+        XCTAssertEqual(settingsController.numberOfSections(in: settingsController.tableView), 4)
+
+        NetworkBreakpointListState.shared.isGlobalEnabled = true
+        XCTAssertTrue(NetworkBreakpointListState.shared.isGlobalEnabled)
+        XCTAssertNotNil(NetworkBreakpointManager.shared.matchingRule(for: request))
+
+        FeatureHandling.enabledBetaFeatures = []
+        NetworkBreakpointManager.shared.setBetaEnabled(false)
+        XCTAssertFalse(NetworkBreakpointListState.shared.isGlobalEnabled)
+        XCTAssertNil(NetworkBreakpointManager.shared.matchingRule(for: request))
     }
 } 

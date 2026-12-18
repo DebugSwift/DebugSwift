@@ -33,6 +33,11 @@ final class NetworkInjectionSettingsController: BaseTableController {
     private var rewriteConfig: ResponseBodyRewriteConfig {
         NetworkInjectionManager.shared.getRewriteConfig()
     }
+    private var visibleSections: [Section] {
+        NetworkBreakpointListState.shared.isBetaEnabled
+            ? Section.allCases
+            : Section.allCases.filter { $0 != .breakpoints }
+    }
     
     // MARK: - Initialization
     
@@ -64,11 +69,12 @@ final class NetworkInjectionSettingsController: BaseTableController {
     // MARK: - UITableViewDataSource
     
     override func numberOfSections(in tableView: UITableView) -> Int {
-        return Section.allCases.count
+        return visibleSections.count
     }
     
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        guard let sectionType = Section(rawValue: section) else { return 0 }
+        guard section < visibleSections.count else { return 0 }
+        let sectionType = visibleSections[section]
         
         switch sectionType {
         case .delay:
@@ -83,12 +89,13 @@ final class NetworkInjectionSettingsController: BaseTableController {
     }
     
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        return Section(rawValue: section)?.title
+        guard section < visibleSections.count else { return nil }
+        return visibleSections[section].title
     }
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        guard let sectionType = Section(rawValue: section) else { return nil }
-        switch sectionType {
+        guard section < visibleSections.count else { return nil }
+        switch visibleSections[section] {
         case .rewrite:
             return "Warning: Broad wildcard patterns (such as *) and many rewrite rules can reduce network matching performance."
         case .breakpoints:
@@ -99,11 +106,11 @@ final class NetworkInjectionSettingsController: BaseTableController {
     }
     
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        guard let section = Section(rawValue: indexPath.section) else {
+        guard indexPath.section < visibleSections.count else {
             return UITableViewCell()
         }
         
-        switch section {
+        switch visibleSections[indexPath.section] {
         case .delay:
             return delayCell(for: indexPath.row)
         case .failure:
@@ -118,9 +125,9 @@ final class NetworkInjectionSettingsController: BaseTableController {
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         
-        guard let section = Section(rawValue: indexPath.section) else { return }
+        guard indexPath.section < visibleSections.count else { return }
         
-        switch section {
+        switch visibleSections[indexPath.section] {
         case .delay:
             handleDelaySelection(row: indexPath.row)
         case .failure:
