@@ -100,8 +100,23 @@ final class NetworkBreakpointListState {
     static let shared = NetworkBreakpointListState()
 
     var isGlobalEnabled = false
-    var quickBreakpointKeys: Set<String> = []
     var rules: [NetworkBreakpointRule] = []
 
     private init() {}
+
+    func toggleRule(urlPattern: String, method: HTTPMethod?) {
+        if let index = rules.firstIndex(where: { $0.urlPattern == urlPattern && $0.httpMethod == method }) {
+            rules.remove(at: index)
+        } else {
+            rules.insert(NetworkBreakpointRule(urlPattern: urlPattern, httpMethod: method), at: 0)
+        }
+    }
+
+    func ribbonState(urlPattern: String, method: HTTPMethod?) -> BreakpointRibbonState {
+        guard let rule = rules.first(where: { $0.urlPattern == urlPattern && ($0.httpMethod == nil || $0.httpMethod == method) }) else {
+            return .none
+        }
+        guard isGlobalEnabled else { return .muted }
+        return rule.isEnabled ? .active : .disabled
+    }
 }

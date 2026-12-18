@@ -71,12 +71,14 @@ final class NetworkBreakpointRuleEditViewController: BaseTableController {
         tableView.keyboardDismissMode = .interactive
 
         navigationItem.leftBarButtonItem = UIBarButtonItem(
-            barButtonSystemItem: .cancel,
+            title: "Cancel",
+            style: .plain,
             target: self,
             action: #selector(cancelTapped)
         )
         navigationItem.rightBarButtonItem = UIBarButtonItem(
-            barButtonSystemItem: .save,
+            title: "Save",
+            style: .done,
             target: self,
             action: #selector(saveTapped)
         )
