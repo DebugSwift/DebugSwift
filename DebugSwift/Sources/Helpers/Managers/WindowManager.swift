@@ -147,6 +147,14 @@ final class CustomWindow: UIWindow {
             return true
         }
 
+        if let miniBar = NetworkBreakpointMiniBarView.activeBar,
+           miniBar.superview === self,
+           !miniBar.isHidden,
+           miniBar.alpha > 0.01,
+           miniBar.point(inside: convert(point, to: miniBar), with: event) {
+            return true
+        }
+
         let ballView = FloatViewManager.shared.ballView
         if
             (ballView.window === self && ballView.point(inside: convert(point, to: ballView), with: event)) ||

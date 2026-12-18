@@ -14,12 +14,14 @@ final class NetworkInjectionSettingsController: BaseTableController {
         case delay
         case failure
         case rewrite
+        case breakpoints
         
         var title: String {
             switch self {
             case .delay: return "REQUEST DELAY INJECTION"
             case .failure: return "NETWORK FAILURE INJECTION"
             case .rewrite: return "RESPONSE MODIFIER"
+            case .breakpoints: return "BREAKPOINTS"
             }
         }
     }
@@ -30,6 +32,11 @@ final class NetworkInjectionSettingsController: BaseTableController {
     private var failureConfig: NetworkFailureConfig
     private var rewriteConfig: ResponseBodyRewriteConfig {
         NetworkInjectionManager.shared.getRewriteConfig()
+    }
+    private var visibleSections: [Section] {
+        NetworkBreakpointListState.shared.isBetaEnabled
+            ? Section.allCases
+            : Section.allCases.filter { $0 != .breakpoints }
     }
     
     // MARK: - Initialization
@@ -46,6 +53,11 @@ final class NetworkInjectionSettingsController: BaseTableController {
         super.viewDidLoad()
         setupUI()
     }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        tableView.reloadData()
+    }
     
     private func setupUI() {
         title = "Network Injection"
@@ -57,11 +69,12 @@ final class NetworkInjectionSettingsController: BaseTableController {
     // MARK: - UITableViewDataSource
     
     override func numberOfSections(in tableView: UITableView) -> Int {
-        return Section.allCases.count
+        return visibleSections.count
     }
     
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        guard let sectionType = Section(rawValue: section) else { return 0 }
+        guard section < visibleSections.count else { return 0 }
+        let sectionType = visibleSections[section]
         
         switch sectionType {
         case .delay:
@@ -70,50 +83,60 @@ final class NetworkInjectionSettingsController: BaseTableController {
             return failureConfig.isEnabled ? (failureConfig.failureType.isHTTPError ? 6 : 5) : 1
         case .rewrite:
             return 1
+        case .breakpoints:
+            return 1
         }
     }
     
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        return Section(rawValue: section)?.title
+        guard section < visibleSections.count else { return nil }
+        return visibleSections[section].title
     }
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        guard let sectionType = Section(rawValue: section) else { return nil }
-        switch sectionType {
+        guard section < visibleSections.count else { return nil }
+        switch visibleSections[section] {
         case .rewrite:
             return "Warning: Broad wildcard patterns (such as *) and many rewrite rules can reduce network matching performance."
+        case .breakpoints:
+            return "When enabled, a breakpoint gutter appears on HTTP requests in the Network list."
         case .delay, .failure:
             return nil
         }
     }
     
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        guard let section = Section(rawValue: indexPath.section) else {
+        guard indexPath.section < visibleSections.count else {
             return UITableViewCell()
         }
         
-        switch section {
+        switch visibleSections[indexPath.section] {
         case .delay:
             return delayCell(for: indexPath.row)
         case .failure:
             return failureCell(for: indexPath.row)
         case .rewrite:
             return rewriteCell(for: indexPath.row)
+        case .breakpoints:
+            return breakpointCell(for: indexPath.row)
         }
     }
     
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         
-        guard let section = Section(rawValue: indexPath.section) else { return }
+        guard indexPath.section < visibleSections.count else { return }
         
-        switch section {
+        switch visibleSections[indexPath.section] {
         case .delay:
             handleDelaySelection(row: indexPath.row)
         case .failure:
             handleFailureSelection(row: indexPath.row)
         case .rewrite:
             handleRewriteSelection(row: indexPath.row)
+        case .breakpoints:
+            let controller = NetworkDebugSettingsController()
+            navigationController?.pushViewController(controller, animated: true)
         }
     }
     
@@ -233,6 +256,24 @@ final class NetworkInjectionSettingsController: BaseTableController {
             break
         }
         
+        return cell
+    }
+
+    // MARK: - Breakpoint Cells
+
+    private func breakpointCell(for row: Int) -> UITableViewCell {
+        let cell = UITableViewCell(style: .value1, reuseIdentifier: "Cell")
+        cell.backgroundColor = .black
+        cell.textLabel?.textColor = .white
+        cell.detailTextLabel?.textColor = .lightGray
+
+        let breakpointState = NetworkBreakpointListState.shared
+        let rules = breakpointState.rules
+        let enabledRules = rules.filter(\.isEnabled).count
+        let status = breakpointState.isGlobalEnabled ? "On" : "Off"
+        cell.textLabel?.text = "Network Breakpoints"
+        cell.detailTextLabel?.text = "\(status) • \(enabledRules)/\(rules.count)"
+        cell.accessoryType = .disclosureIndicator
         return cell
     }
     

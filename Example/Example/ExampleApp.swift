@@ -48,7 +48,12 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         DiskWriteTracker.install()
 
         debugSwift
-            .setup(enableBetaFeatures: [.swiftUIRenderTracking, .networkSessionPersistence, .agentDebugLog])
+            .setup(enableBetaFeatures: [
+                .swiftUIRenderTracking,
+                .networkSessionPersistence,
+                .agentDebugLog,
+                .networkBreakpoints
+            ])
             .show()
         
         DebugSwift.Network.configureSessionHistory(retentionDays: 14, batchSize: 1)

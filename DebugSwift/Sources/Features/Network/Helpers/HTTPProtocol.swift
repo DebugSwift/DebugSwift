@@ -90,6 +90,13 @@ public final class CustomHTTPProtocol: URLProtocol, @unchecked Sendable {
     private var prevUrl: URL?
     private var prevStartTime: Date?
     private var matchedRewriteRule: ResponseBodyRewriteRule?
+    private var matchedBreakpointRule: NetworkBreakpointRule?
+    private var bufferedResponseForBreakpoint: HTTPURLResponse?
+    private var effectiveRequest: URLRequest?
+    private var breakpointTask: Task<Void, Never>?
+    private var loaderRunLoop: CFRunLoop?
+    private var loaderRunLoopModes: [String] = [RunLoop.Mode.default.rawValue]
+    private var isStopped = false
     private let reportQueue = DispatchQueue(label: "com.debugswift.http-protocol.report")
     private var didReport = false
 
@@ -149,7 +156,66 @@ public final class CustomHTTPProtocol: URLProtocol, @unchecked Sendable {
         }
 
         Debug.print(request.requestId)
-        
+
+        matchedBreakpointRule = NetworkBreakpointManager.shared.matchingRule(for: request)
+        if let breakpointRule = matchedBreakpointRule {
+            var outgoingRequest = (newRequest.copy() as? URLRequest) ?? (newRequest as URLRequest)
+            effectiveRequest = outgoingRequest
+            loaderRunLoop = CFRunLoopGetCurrent()
+            if let mode = RunLoop.current.currentMode, mode != .default {
+                loaderRunLoopModes = [mode.rawValue, RunLoop.Mode.default.rawValue]
+            } else {
+                loaderRunLoopModes = [RunLoop.Mode.default.rawValue]
+            }
+            threadOperator = ThreadOperator()
+
+            if breakpointRule.breakOnRequest {
+                if newRequest.httpBody == nil, let stream = newRequest.httpBodyStream {
+                    let streamData = stream.toData()
+                    if stream.streamError == nil {
+                        newRequest.httpBody = streamData
+                        newRequest.httpBodyStream = nil
+                        outgoingRequest = (newRequest.copy() as? URLRequest) ?? (newRequest as URLRequest)
+                        effectiveRequest = outgoingRequest
+                    }
+                }
+                let initialOutgoingRequest = outgoingRequest
+                breakpointTask = Task { @Sendable [weak self] in
+                    let decision = await NetworkBreakpointManager.shared.interceptRequest(
+                        initialOutgoingRequest
+                    )
+                    guard let self, !Task.isCancelled else { return }
+                    self.performOnLoaderThread { [weak self] in
+                        guard let self, !self.isStopped else { return }
+                        self.breakpointTask = nil
+                        switch decision {
+                        case .execute(let headers, let body):
+                            guard let mutable = (initialOutgoingRequest as NSObject).mutableCopy() as? NSMutableURLRequest else {
+                                self.beginNetworkTask(with: initialOutgoingRequest)
+                                return
+                            }
+                            URLProtocol.setProperty(true, forKey: CustomHTTPProtocol.requestProperty, in: mutable)
+                            mutable.allHTTPHeaderFields = headers
+                            mutable.httpBody = body
+                            mutable.httpBodyStream = nil
+                            mutable.setValue(body.map { "\($0.count)" }, forHTTPHeaderField: "Content-Length")
+                            let updatedRequest = (mutable.copy() as? URLRequest) ?? (mutable as URLRequest)
+                            self.effectiveRequest = updatedRequest
+                            self.beginNetworkTask(with: updatedRequest)
+                        case .cancel:
+                            self.beginNetworkTask(with: initialOutgoingRequest)
+                        case .abort:
+                            self.injectNetworkError(URLError(.cancelled))
+                        }
+                    }
+                }
+                return
+            }
+
+            beginNetworkTask(with: outgoingRequest)
+            return
+        }
+
         // Apply delay injection first (synchronous)
         NetworkInjectionManager.shared.applyDelayIfNeeded(for: request)
         
@@ -172,21 +238,31 @@ public final class CustomHTTPProtocol: URLProtocol, @unchecked Sendable {
             injectRewrittenResponse(using: matchedRewriteRule, for: request)
             return
         }
-        
+
         threadOperator = ThreadOperator()
+        beginNetworkTask(with: newRequest as URLRequest)
+    }
+
+    private func beginNetworkTask(with outgoingRequest: URLRequest) {
         startTime = Date()
-        prevUrl = request.url
+        prevUrl = outgoingRequest.url
         prevStartTime = startTime
-        
+
         // Capture the most recent application delegate for forwarding authentication challenges
         originalDelegate = URLSessionDelegateRegistry.shared.getMostRecentDelegate()
-        
+
         // Use preserved configuration if available, otherwise fall back to default
         let config = getPreservedConfigurationForRequest() ?? URLSessionConfiguration.default
-        
+
         session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
-        dataTask = session?.dataTask(with: newRequest as URLRequest)
+        dataTask = session?.dataTask(with: outgoingRequest)
         dataTask?.resume()
+    }
+
+    private func performOnLoaderThread(_ block: @escaping @Sendable () -> Void) {
+        guard let loaderRunLoop else { return }
+        CFRunLoopPerformBlock(loaderRunLoop, loaderRunLoopModes as CFArray, block)
+        CFRunLoopWakeUp(loaderRunLoop)
     }
 
     private func resolveRewriteRule(for request: URLRequest) -> ResponseBodyRewriteRule? {
@@ -318,12 +394,14 @@ public final class CustomHTTPProtocol: URLProtocol, @unchecked Sendable {
         self.error = error
         client?.urlProtocol(self, didFailWithError: error)
         
-        let url = request.url
-        let method = request.httpMethod
+        let reportedRequest = effectiveRequest ?? request
+        let url = reportedRequest.url
+        let method = reportedRequest.httpMethod
+        let requestData = reportedRequest.httpBody
         let capturedStartTime = startTime
         let requestId = request.requestId
-        let cachePolicy = getCachePolicy(value: request.cachePolicy.rawValue)
-        let requestHeaderFields = request.allHTTPHeaderFields
+        let cachePolicy = getCachePolicy(value: reportedRequest.cachePolicy.rawValue)
+        let requestHeaderFields = reportedRequest.allHTTPHeaderFields
         let capturedError = error
 
         // Process for DebugSwift tracking
@@ -331,7 +409,7 @@ public final class CustomHTTPProtocol: URLProtocol, @unchecked Sendable {
             let data = NetworkReportData(
                 url: url,
                 method: method,
-                requestData: nil,
+                requestData: requestData,
                 responseData: nil,
                 statusCode: "0",
                 mineType: nil,
@@ -420,6 +498,10 @@ public final class CustomHTTPProtocol: URLProtocol, @unchecked Sendable {
     }
 
     public override func stopLoading() {
+        isStopped = true
+        breakpointTask?.cancel()
+        breakpointTask = nil
+
         dataTask?.cancel()
 
         if let task = dataTask {
@@ -431,18 +513,19 @@ public final class CustomHTTPProtocol: URLProtocol, @unchecked Sendable {
         session?.invalidateAndCancel()
         session = nil
 
-        let url = request.url
-        let method = request.httpMethod
-        let requestData = request.httpBody ?? request.httpBodyStream?.toData()
+        let reportedRequest = effectiveRequest ?? request
+        let url = reportedRequest.url
+        let method = reportedRequest.httpMethod
+        let requestData = reportedRequest.httpBody ?? reportedRequest.httpBodyStream?.toData()
         let responseData = data
         let statusCode = response.map { "\($0.statusCode)" }
         let mineType = response?.mimeType
         let capturedStartTime = startTime
         let capturedError = error
-        let requestHeaderFields = request.allHTTPHeaderFields
+        let requestHeaderFields = reportedRequest.allHTTPHeaderFields
         let responseHeaderFields = headersToString(response?.allHeaderFields)
         let requestId = request.requestId
-        let cachePolicy = getCachePolicy(value: request.cachePolicy.rawValue)
+        let cachePolicy = getCachePolicy(value: reportedRequest.cachePolicy.rawValue)
         let matchedResponseModifier = matchedRewriteRule != nil
 
         guard markReportedIfNeeded() else { return }
@@ -591,6 +674,16 @@ extension CustomHTTPProtocol: URLSessionDataDelegate {
                 self.cachePolicy = CacheHelper.cacheStoragePolicy(for: request, and: response)
             }
 
+            if let httpResponse = response as? HTTPURLResponse,
+               let breakpointRule = self.matchedBreakpointRule,
+               breakpointRule.breakOnResponse {
+                self.bufferedResponseForBreakpoint = httpResponse
+                self.response = httpResponse
+                self.data = .init()
+                completionHandler(.allow)
+                return
+            }
+
             var interceptedResponse = response
             if let httpResponse = response as? HTTPURLResponse, let matchedRewriteRule = self.matchedRewriteRule {
                 interceptedResponse = self.rewriteResponse(
@@ -614,6 +707,12 @@ extension CustomHTTPProtocol: URLSessionDataDelegate {
             guard let self else { return }
             Debug.print(#function)
             
+            if self.bufferedResponseForBreakpoint != nil {
+                self.data.append(data)
+                self.didReceiveData = true
+                return
+            }
+
             if self.matchedRewriteRule != nil {
                 self.didReceiveData = true
                 return
@@ -720,7 +819,34 @@ extension CustomHTTPProtocol: URLSessionDataDelegate {
                 return
             }
             
-            if let matchedRewriteRule = self.matchedRewriteRule {
+            if let breakpointRule = self.matchedBreakpointRule,
+               breakpointRule.breakOnResponse,
+               let bufferedResponse = self.bufferedResponseForBreakpoint {
+                let targetRequest = self.effectiveRequest ?? task.originalRequest ?? self.request
+                let bufferedData = self.data
+                self.session?.finishTasksAndInvalidate()
+                self.session = nil
+                self.breakpointTask = Task { @Sendable [weak self] in
+                    let decision = await NetworkBreakpointManager.shared.interceptResponse(
+                        request: targetRequest,
+                        response: bufferedResponse,
+                        data: bufferedData
+                    )
+                    guard let self, !Task.isCancelled else { return }
+                    self.performOnLoaderThread { [weak self] in
+                        guard let self, !self.isStopped else { return }
+                        self.breakpointTask = nil
+                        self.completeResponseBreakpoint(
+                            decision: decision,
+                            bufferedResponse: bufferedResponse,
+                            bufferedData: bufferedData,
+                            targetRequest: targetRequest,
+                            task: task
+                        )
+                    }
+                }
+                return
+            } else if let matchedRewriteRule = self.matchedRewriteRule {
                 let rewrittenData = matchedRewriteRule.responseBody.data(using: .utf8) ?? Data()
                 self.data = rewrittenData
                 
@@ -741,6 +867,78 @@ extension CustomHTTPProtocol: URLSessionDataDelegate {
             // Invalidate session to break retain cycle
             self.session?.finishTasksAndInvalidate()
             self.session = nil
+        }
+    }
+
+    private func completeResponseBreakpoint(
+        decision: NetworkBreakpointManager.ResponseDecision,
+        bufferedResponse: HTTPURLResponse,
+        bufferedData: Data,
+        targetRequest: URLRequest,
+        task: URLSessionTask
+    ) {
+        switch decision {
+        case .execute(let statusCode, let headers, let editedData):
+            let strippedKeys: Set<String> = [
+                "content-length",
+                "content-encoding",
+                "transfer-encoding"
+            ]
+            var sanitizedHeaders = headers.filter { key, _ in
+                !strippedKeys.contains(key.lowercased())
+            }
+            let isHeadRequest = targetRequest.httpMethod?.uppercased() == "HEAD"
+            if !isHeadRequest && !editedData.isEmpty {
+                sanitizedHeaders["Content-Length"] = "\(editedData.count)"
+            }
+
+            let finalResponse: HTTPURLResponse
+            if let responseURL = bufferedResponse.url ?? targetRequest.url,
+               let built = HTTPURLResponse(
+                   url: responseURL,
+                   statusCode: statusCode,
+                   httpVersion: "HTTP/1.1",
+                   headerFields: sanitizedHeaders
+               ) {
+                finalResponse = built
+            } else {
+                finalResponse = bufferedResponse
+            }
+
+            self.response = finalResponse
+            self.data = editedData
+            DebugSwift.Network.shared.delegate?.urlSession(self, didReceive: finalResponse)
+            self.client?.urlProtocol(self, didReceive: finalResponse, cacheStoragePolicy: .notAllowed)
+            if !editedData.isEmpty {
+                DebugSwift.Network.shared.delegate?.urlSession(self, didReceive: editedData)
+                self.client?.urlProtocol(self, didLoad: editedData)
+            }
+
+        case .cancel:
+            self.response = bufferedResponse
+            self.data = bufferedData
+            DebugSwift.Network.shared.delegate?.urlSession(self, didReceive: bufferedResponse)
+            self.client?.urlProtocol(self, didReceive: bufferedResponse, cacheStoragePolicy: self.cachePolicy)
+            if !bufferedData.isEmpty {
+                DebugSwift.Network.shared.delegate?.urlSession(self, didReceive: bufferedData)
+                self.client?.urlProtocol(self, didLoad: bufferedData)
+            }
+
+        case .abort:
+            let abortError = URLError(.cancelled)
+            self.response = nil
+            self.data = Data()
+            self.error = abortError
+            DebugSwift.Network.shared.delegate?.urlSession(self, didFailWithError: abortError)
+            self.client?.urlProtocol(self, didFailWithError: abortError)
+            return
+        }
+
+        DebugSwift.Network.shared.delegate?.didFinishLoading(self)
+        self.client?.urlProtocolDidFinishLoading(self)
+
+        if case .cancel = decision, self.cachePolicy == .allowed {
+            URLCache.customHttp.storeIfNeeded(for: task, data: self.data)
         }
     }
 }
