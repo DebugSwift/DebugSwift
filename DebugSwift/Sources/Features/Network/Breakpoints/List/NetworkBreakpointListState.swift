@@ -67,12 +67,41 @@ enum BreakpointRibbonState {
     }
 }
 
+struct NetworkBreakpointRule: Equatable, Sendable {
+    let id: UUID
+    var urlPattern: String
+    var httpMethod: HTTPMethod?
+    var isEnabled: Bool
+    var breakOnRequest: Bool
+    var breakOnResponse: Bool
+    var hitCount: Int
+
+    init(
+        id: UUID = UUID(),
+        urlPattern: String,
+        httpMethod: HTTPMethod? = nil,
+        isEnabled: Bool = true,
+        breakOnRequest: Bool = true,
+        breakOnResponse: Bool = true,
+        hitCount: Int = 0
+    ) {
+        self.id = id
+        self.urlPattern = urlPattern
+        self.httpMethod = httpMethod
+        self.isEnabled = isEnabled
+        self.breakOnRequest = breakOnRequest
+        self.breakOnResponse = breakOnResponse
+        self.hitCount = hitCount
+    }
+}
+
 @MainActor
 final class NetworkBreakpointListState {
     static let shared = NetworkBreakpointListState()
 
     var isGlobalEnabled = false
     var quickBreakpointKeys: Set<String> = []
+    var rules: [NetworkBreakpointRule] = []
 
     private init() {}
 }
