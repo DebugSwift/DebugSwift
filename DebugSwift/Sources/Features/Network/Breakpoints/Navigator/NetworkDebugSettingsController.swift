@@ -155,21 +155,11 @@ final class NetworkDebugSettingsController: BaseTableController {
     private func presentRuleEditor(rule: NetworkBreakpointRule?) {
         let editor = NetworkBreakpointRuleEditViewController(rule: rule) { [weak self] savedRule in
             guard let self else { return }
-            self.state.mutateRules { updated in
-                if let index = updated.firstIndex(where: { $0.id == savedRule.id }) {
-                    var merged = savedRule
-                    merged.hitCount = updated[index].hitCount
-                    updated[index] = merged
-                } else {
-                    updated.insert(savedRule, at: 0)
-                }
-            }
+            self.state.upsertRule(savedRule)
             self.refreshUI()
         } onDelete: { [weak self] ruleID in
             guard let self else { return }
-            self.state.mutateRules { updated in
-                updated.removeAll { $0.id == ruleID }
-            }
+            self.state.deleteRule(id: ruleID)
             self.refreshUI()
         }
 
@@ -196,7 +186,7 @@ final class NetworkDebugSettingsController: BaseTableController {
         )
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
         alert.addAction(UIAlertAction(title: "Clear All", style: .destructive) { [weak self] _ in
-            self?.state.rules = []
+            self?.state.clearRules()
             self?.refreshUI()
         })
         present(alert, animated: true)
@@ -253,10 +243,7 @@ final class NetworkDebugSettingsController: BaseTableController {
         let ruleID = rule.id
         cell.configure(rule: rule, isGlobalEnabled: state.isGlobalEnabled) { [weak self] in
             guard let self else { return }
-            self.state.mutateRules { updated in
-                guard let idx = updated.firstIndex(where: { $0.id == ruleID }) else { return }
-                updated[idx].isEnabled.toggle()
-            }
+            self.state.toggleRule(id: ruleID)
             self.refreshUI()
         }
         return cell
@@ -278,9 +265,7 @@ final class NetworkDebugSettingsController: BaseTableController {
     ) {
         guard editingStyle == .delete, !filteredRules.isEmpty else { return }
         let ruleID = filteredRules[indexPath.row].id
-        state.mutateRules { updated in
-            updated.removeAll { $0.id == ruleID }
-        }
+        state.deleteRule(id: ruleID)
         refreshUI()
     }
 }

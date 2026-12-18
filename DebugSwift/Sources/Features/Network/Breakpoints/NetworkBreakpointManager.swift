@@ -48,38 +48,6 @@ final class NetworkBreakpointManager: @unchecked Sendable {
         let continuation: CheckedContinuation<SessionOutcome, Never>
     }
 
-    /// Synchronizes `withTaskCancellationHandler`'s `onCancel` callback with `@MainActor` queue registration
-    /// so pre-registration cancellation resolves immediately without dropping the signal.
-    private final class SessionCancellationBox: @unchecked Sendable {
-        private let lock = NSLock()
-        private var cancelled = false
-        private var handler: (@Sendable () -> Void)?
-
-        func cancel() {
-            let action: (@Sendable () -> Void)?
-            lock.lock()
-            if cancelled {
-                action = nil
-            } else {
-                cancelled = true
-                action = handler
-                handler = nil
-            }
-            lock.unlock()
-            action?()
-        }
-
-        func register(_ onCancel: @escaping @Sendable () -> Void) -> Bool {
-            lock.lock()
-            defer { lock.unlock() }
-            if cancelled {
-                return false
-            }
-            handler = onCancel
-            return true
-        }
-    }
-
     private let stateQueue = DispatchQueue(label: "com.debugswift.breakpoint.state", attributes: .concurrent)
     private let persistenceQueue = DispatchQueue(label: "com.debugswift.breakpoint.persistence", qos: .utility)
 
@@ -102,8 +70,8 @@ final class NetworkBreakpointManager: @unchecked Sendable {
     var isGlobalEnabled: Bool {
         get { stateQueue.sync { _isGlobalEnabled } }
         set {
-            stateQueue.async(flags: .barrier) { [weak self] in
-                self?._isGlobalEnabled = newValue
+            stateQueue.sync(flags: .barrier) {
+                _isGlobalEnabled = newValue
             }
         }
     }
@@ -113,24 +81,96 @@ final class NetworkBreakpointManager: @unchecked Sendable {
     }
 
     func setRules(_ newRules: [NetworkBreakpointRule]) {
-        stateQueue.async(flags: .barrier) { [weak self] in
-            guard let self else { return }
-            self._rules = newRules
-            self.persistenceQueue.async { [weak self] in
-                self?.persistRules(newRules)
+        updateRulesLocked { rules in
+            rules = newRules
+        }
+    }
+
+    func upsertRule(_ rule: NetworkBreakpointRule) {
+        updateRulesLocked { rules in
+            if let index = rules.firstIndex(where: { $0.id == rule.id }) {
+                var merged = rule
+                merged.hitCount = rules[index].hitCount
+                rules[index] = merged
+            } else {
+                rules.insert(rule, at: 0)
             }
         }
     }
 
-    func mutateRules(_ transform: @escaping @Sendable (inout [NetworkBreakpointRule]) -> Void) {
-        stateQueue.async(flags: .barrier) { [weak self] in
-            guard let self else { return }
-            transform(&self._rules)
-            let snapshot = self._rules
-            self.persistenceQueue.async { [weak self] in
+    func deleteRule(id: UUID) {
+        updateRulesLocked { rules in
+            rules.removeAll { $0.id == id }
+        }
+    }
+
+    func toggleRule(id: UUID) {
+        updateRulesLocked { rules in
+            guard let index = rules.firstIndex(where: { $0.id == id }) else { return }
+            rules[index].isEnabled.toggle()
+        }
+    }
+
+    func toggleRule(url: URL?, fallbackPattern: String, method: HTTPMethod?) {
+        let trimmedPattern = fallbackPattern.trimmingCharacters(in: .whitespacesAndNewlines)
+        updateRulesLocked { rules in
+            if let exactIndex = rules.firstIndex(where: {
+                $0.urlPattern == fallbackPattern
+                    && $0.httpMethod == method
+                    && !$0.urlPattern.contains("*")
+                    && !$0.urlPattern.contains("?")
+            }) {
+                rules.remove(at: exactIndex)
+            } else if let activeBroadIndex = rules.firstIndex(where: {
+                $0.isEnabled && Self.ruleMatches($0, url: url, fallbackPattern: fallbackPattern, method: method)
+            }) {
+                rules[activeBroadIndex].isEnabled = false
+            } else if let disabledBroadIndex = rules.firstIndex(where: {
+                Self.ruleMatches($0, url: url, fallbackPattern: fallbackPattern, method: method)
+            }) {
+                rules[disabledBroadIndex].isEnabled = true
+            } else {
+                guard !trimmedPattern.isEmpty else { return }
+                rules.insert(NetworkBreakpointRule(urlPattern: trimmedPattern, httpMethod: method), at: 0)
+            }
+        }
+    }
+
+    func clearRules() {
+        setRules([])
+    }
+
+    private func updateRulesLocked(_ mutation: (inout [NetworkBreakpointRule]) -> Void) {
+        stateQueue.sync(flags: .barrier) {
+            mutation(&_rules)
+            let snapshot = _rules
+            // Enqueue persistence inside the barrier so disk writes preserve exact mutation order.
+            persistenceQueue.async { [weak self] in
                 self?.persistRules(snapshot)
             }
         }
+    }
+
+    static func ruleMatches(
+        _ rule: NetworkBreakpointRule,
+        url: URL?,
+        fallbackPattern: String?,
+        method: HTTPMethod?
+    ) -> Bool {
+        if let ruleMethod = rule.httpMethod, ruleMethod != method {
+            return false
+        }
+        if let fallbackPattern, rule.urlPattern == fallbackPattern {
+            return true
+        }
+        guard let url else { return false }
+        let strategy: URLPatternMatchStrategy = rule.urlPattern.contains("://") ? .full : .contains
+        let queryStrategy: URLQueryPatternMatchStrategy = rule.urlPattern.contains("?") ? .subset : .ignore
+        return url.matches(
+            wildcardPattern: rule.urlPattern,
+            strategy: strategy,
+            queryStrategy: queryStrategy
+        )
     }
 
     // MARK: - Matching
@@ -244,10 +284,11 @@ final class NetworkBreakpointManager: @unchecked Sendable {
         incrementHitCount(for: ruleID)
 
         let sessionID = UUID()
-        let cancellationBox = SessionCancellationBox()
+        let cancellationBox = BreakpointSessionCancellationBox()
 
         return await withTaskCancellationHandler {
-            await enqueueSession(
+            defer { cancellationBox.finish() }
+            return await enqueueSession(
                 id: sessionID,
                 snapshot: snapshot,
                 cancellationBox: cancellationBox
@@ -261,7 +302,7 @@ final class NetworkBreakpointManager: @unchecked Sendable {
     private func enqueueSession(
         id: UUID,
         snapshot: NetworkBreakpointSheetViewController.Snapshot,
-        cancellationBox: SessionCancellationBox
+        cancellationBox: BreakpointSessionCancellationBox
     ) async -> SessionOutcome {
         await withCheckedContinuation { continuation in
             let registered = cancellationBox.register { [weak self] in
