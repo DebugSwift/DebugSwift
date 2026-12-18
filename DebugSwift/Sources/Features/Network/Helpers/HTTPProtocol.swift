@@ -90,6 +90,8 @@ public final class CustomHTTPProtocol: URLProtocol, @unchecked Sendable {
     private var prevUrl: URL?
     private var prevStartTime: Date?
     private var matchedRewriteRule: ResponseBodyRewriteRule?
+    private var matchedBreakpointRule: NetworkBreakpointRule?
+    private var bufferedResponseForBreakpoint: HTTPURLResponse?
     private let reportQueue = DispatchQueue(label: "com.debugswift.http-protocol.report")
     private var didReport = false
 
@@ -149,28 +151,47 @@ public final class CustomHTTPProtocol: URLProtocol, @unchecked Sendable {
         }
 
         Debug.print(request.requestId)
-        
-        // Apply delay injection first (synchronous)
-        NetworkInjectionManager.shared.applyDelayIfNeeded(for: request)
-        
-        // Check for failure injection
-        let (shouldInject, injectedError, statusCode) = NetworkInjectionManager.shared.shouldInjectFailure(for: request)
-        
-        if shouldInject {
-            // Inject HTTP error with status code if specified
-            if let statusCode = statusCode {
-                injectHTTPError(statusCode: statusCode, for: request)
-            } else if let error = injectedError {
-                // Inject network error
-                injectNetworkError(error)
+
+        matchedBreakpointRule = NetworkBreakpointManager.shared.matchingRule(for: request)
+        if let breakpointRule = matchedBreakpointRule {
+            if breakpointRule.breakOnRequest {
+                switch NetworkBreakpointManager.shared.interceptRequest(newRequest as URLRequest, rule: breakpointRule) {
+                case .execute(let headers, let body):
+                    newRequest.allHTTPHeaderFields = headers
+                    newRequest.httpBody = body
+                    if let body {
+                        newRequest.setValue("\(body.count)", forHTTPHeaderField: "Content-Length")
+                    }
+                case .cancel:
+                    break
+                case .abort:
+                    injectNetworkError(URLError(.cancelled))
+                    return
+                }
             }
-            return
-        }
-        
-        matchedRewriteRule = resolveRewriteRule(for: request)
-        if let matchedRewriteRule, NetworkInjectionManager.shared.isRewriteShortCircuitEnabled() {
-            injectRewrittenResponse(using: matchedRewriteRule, for: request)
-            return
+        } else {
+            // Apply delay injection first (synchronous)
+            NetworkInjectionManager.shared.applyDelayIfNeeded(for: request)
+            
+            // Check for failure injection
+            let (shouldInject, injectedError, statusCode) = NetworkInjectionManager.shared.shouldInjectFailure(for: request)
+            
+            if shouldInject {
+                // Inject HTTP error with status code if specified
+                if let statusCode = statusCode {
+                    injectHTTPError(statusCode: statusCode, for: request)
+                } else if let error = injectedError {
+                    // Inject network error
+                    injectNetworkError(error)
+                }
+                return
+            }
+            
+            matchedRewriteRule = resolveRewriteRule(for: request)
+            if let matchedRewriteRule, NetworkInjectionManager.shared.isRewriteShortCircuitEnabled() {
+                injectRewrittenResponse(using: matchedRewriteRule, for: request)
+                return
+            }
         }
         
         threadOperator = ThreadOperator()
@@ -591,6 +612,15 @@ extension CustomHTTPProtocol: URLSessionDataDelegate {
                 self.cachePolicy = CacheHelper.cacheStoragePolicy(for: request, and: response)
             }
 
+            if let httpResponse = response as? HTTPURLResponse,
+               let breakpointRule = self.matchedBreakpointRule,
+               breakpointRule.breakOnResponse {
+                self.bufferedResponseForBreakpoint = httpResponse
+                self.response = httpResponse
+                completionHandler(.allow)
+                return
+            }
+
             var interceptedResponse = response
             if let httpResponse = response as? HTTPURLResponse, let matchedRewriteRule = self.matchedRewriteRule {
                 interceptedResponse = self.rewriteResponse(
@@ -614,6 +644,12 @@ extension CustomHTTPProtocol: URLSessionDataDelegate {
             guard let self else { return }
             Debug.print(#function)
             
+            if self.bufferedResponseForBreakpoint != nil {
+                self.data.append(data)
+                self.didReceiveData = true
+                return
+            }
+
             if self.matchedRewriteRule != nil {
                 self.didReceiveData = true
                 return
@@ -720,7 +756,50 @@ extension CustomHTTPProtocol: URLSessionDataDelegate {
                 return
             }
             
-            if let matchedRewriteRule = self.matchedRewriteRule {
+            if let breakpointRule = self.matchedBreakpointRule,
+               breakpointRule.breakOnResponse,
+               let bufferedResponse = self.bufferedResponseForBreakpoint {
+                let targetRequest = task.originalRequest ?? self.request
+                let decision = NetworkBreakpointManager.shared.interceptResponse(
+                    request: targetRequest,
+                    response: bufferedResponse,
+                    data: self.data,
+                    rule: breakpointRule
+                )
+
+                switch decision {
+                case .execute(let statusCode, let headers, let editedData):
+                    let finalResponse = HTTPURLResponse(
+                        url: bufferedResponse.url ?? targetRequest.url ?? URL(string: "about:blank")!,
+                        statusCode: statusCode,
+                        httpVersion: "HTTP/1.1",
+                        headerFields: headers
+                    ) ?? bufferedResponse
+                    self.response = finalResponse
+                    self.data = editedData
+                    DebugSwift.Network.shared.delegate?.urlSession(self, didReceive: finalResponse)
+                    self.client?.urlProtocol(self, didReceive: finalResponse, cacheStoragePolicy: self.cachePolicy)
+                    DebugSwift.Network.shared.delegate?.urlSession(self, didReceive: editedData)
+                    self.client?.urlProtocol(self, didLoad: editedData)
+
+                case .cancel:
+                    DebugSwift.Network.shared.delegate?.urlSession(self, didReceive: bufferedResponse)
+                    self.client?.urlProtocol(self, didReceive: bufferedResponse, cacheStoragePolicy: self.cachePolicy)
+                    if !self.data.isEmpty {
+                        DebugSwift.Network.shared.delegate?.urlSession(self, didReceive: self.data)
+                        self.client?.urlProtocol(self, didLoad: self.data)
+                    }
+
+                case .abort:
+                    let abortError = URLError(.cancelled)
+                    self.error = abortError
+                    DebugSwift.Network.shared.delegate?.urlSession(self, didFailWithError: abortError)
+                    self.client?.urlProtocol(self, didFailWithError: abortError)
+                    self.session?.finishTasksAndInvalidate()
+                    self.session = nil
+                    return
+                }
+            } else if let matchedRewriteRule = self.matchedRewriteRule {
                 let rewrittenData = matchedRewriteRule.responseBody.data(using: .utf8) ?? Data()
                 self.data = rewrittenData
                 

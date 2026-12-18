@@ -23,20 +23,6 @@ final class NetworkViewController: BaseController, MainFeatureType {
     )
     private var tableTopToStatsConstraint: NSLayoutConstraint?
     private var tableTopToSegmentConstraint: NSLayoutConstraint?
-    private var tableBottomToSafeAreaConstraint: NSLayoutConstraint?
-    private var tableBottomToDockedBarConstraint: NSLayoutConstraint?
-
-    var onInspectPausedBreakpoint: (() -> Void)?
-
-    private var pausedCount = 0
-    private var pausedPhasesByEndpointKey: [String: BreakpointPhase] = [:]
-
-    private let dockedDebugBarView: NetworkDebugDockedBarView = {
-        let view = NetworkDebugDockedBarView()
-        view.translatesAutoresizingMaskIntoConstraints = false
-        view.isHidden = true
-        return view
-    }()
 
     private let segmentedControl: UISegmentedControl = {
         let items = ["HTTP", "WebSocket", "WebView"]
@@ -102,7 +88,6 @@ final class NetworkViewController: BaseController, MainFeatureType {
         super.viewDidLoad()
         setupSegmentedControl()
         setupHTTPStatsView()
-        setupDockedDebugBar()
         setupTableView()
         setupSearchBar()
         setupFilterButton()
@@ -371,55 +356,10 @@ final class NetworkViewController: BaseController, MainFeatureType {
 
         tableTopToStatsConstraint?.isActive = showsHTTPControls
         tableTopToSegmentConstraint?.isActive = !showsHTTPControls
-        updateDockedDebugBarVisibility(animated: false)
 
         let duration = UIAccessibility.isReduceMotionEnabled ? 0.0 : 0.3
         UIView.animate(withDuration: duration) {
             self.view.layoutIfNeeded()
-        }
-    }
-
-    // MARK: - Breakpoint List Controls (Phase 1 UI)
-
-    private func setupDockedDebugBar() {
-        view.addSubview(dockedDebugBarView)
-        dockedDebugBarView.onInspectTapped = { [weak self] in
-            self?.onInspectPausedBreakpoint?()
-        }
-
-        NSLayoutConstraint.activate([
-            dockedDebugBarView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
-            dockedDebugBarView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
-            dockedDebugBarView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
-        ])
-    }
-
-    func updateBreakpointPausedState(
-        count: Int,
-        activePath: String,
-        pausedPhases: [String: BreakpointPhase] = [:]
-    ) {
-        pausedCount = max(0, count)
-        pausedPhasesByEndpointKey = pausedPhases
-        dockedDebugBarView.configure(pausedCount: pausedCount, activePath: activePath)
-        updateDockedDebugBarVisibility(animated: true)
-        if currentMode == .http {
-            tableView.reloadData()
-        }
-    }
-
-    private func updateDockedDebugBarVisibility(animated: Bool) {
-        let shouldShow = currentMode == .http && pausedCount > 0
-        guard dockedDebugBarView.isHidden == shouldShow else { return }
-
-        dockedDebugBarView.isHidden = !shouldShow
-        tableBottomToSafeAreaConstraint?.isActive = !shouldShow
-        tableBottomToDockedBarConstraint?.isActive = shouldShow
-
-        if animated {
-            UIView.animate(withDuration: 0.2) {
-                self.view.layoutIfNeeded()
-            }
         }
     }
 
@@ -854,26 +794,15 @@ extension NetworkViewController: UITableViewDelegate, UITableViewDataSource {
             equalTo: segmentedControl.bottomAnchor,
             constant: 8
         )
-        let bottomToSafeArea = tableView.bottomAnchor.constraint(
-            equalTo: view.safeAreaLayoutGuide.bottomAnchor
-        )
-        let bottomToDockedBar = tableView.bottomAnchor.constraint(
-            equalTo: dockedDebugBarView.topAnchor
-        )
-
         tableTopToStatsConstraint = statsConstraint
         tableTopToSegmentConstraint = segmentedConstraint
-        tableBottomToSafeAreaConstraint = bottomToSafeArea
-        tableBottomToDockedBarConstraint = bottomToDockedBar
-
         segmentedConstraint.isActive = false
-        bottomToDockedBar.isActive = false
 
         NSLayoutConstraint.activate([
             statsConstraint,
             tableView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
-            bottomToSafeArea
+            tableView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
         ])
     }
 
@@ -953,11 +882,9 @@ extension NetworkViewController: UITableViewDelegate, UITableViewDataSource {
             if currentMode == .http, breakpointState.isGlobalEnabled {
                 let pattern = endpointBreakpointPattern(for: model)
                 let method = endpointBreakpointMethod(for: model)
-                let pausedKey = "\(method?.rawValue ?? "GET") \(pattern)"
                 cell.configureBreakpoint(
                     visible: true,
-                    state: breakpointState.ribbonState(urlPattern: pattern, method: method),
-                    pausedPhase: pausedPhasesByEndpointKey[pausedKey]
+                    state: breakpointState.ribbonState(urlPattern: pattern, method: method)
                 ) { [weak self] in
                     breakpointState.toggleRule(urlPattern: pattern, method: method)
                     self?.tableView.reloadData()
