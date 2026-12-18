@@ -423,19 +423,15 @@ final class NetworkViewController: BaseController, MainFeatureType {
         }
     }
 
-    private func endpointBreakpointKey(for model: HttpModel) -> String {
-        let method = (model.method ?? "GET").uppercased()
+    private func endpointBreakpointPattern(for model: HttpModel) -> String {
         let host = model.url?.host ?? ""
         let path = model.url?.path ?? ""
-        return "\(method) \(host)\(path)"
+        return "\(host)\(path)"
     }
 
-    private func breakpointRibbonState(for endpointKey: String) -> BreakpointRibbonState {
-        let state = NetworkBreakpointListState.shared
-        guard state.quickBreakpointKeys.contains(endpointKey) else {
-            return .none
-        }
-        return state.isGlobalEnabled ? .active : .muted
+    private func endpointBreakpointMethod(for model: HttpModel) -> HTTPMethod? {
+        guard let raw = model.method?.uppercased() else { return nil }
+        return HTTPMethod(rawValue: raw)
     }
     
     private func updateSearchPlaceholder() {
@@ -955,17 +951,15 @@ extension NetworkViewController: UITableViewDelegate, UITableViewDataSource {
             cell.setup(model)
             let breakpointState = NetworkBreakpointListState.shared
             if currentMode == .http, breakpointState.isGlobalEnabled {
-                let endpointKey = endpointBreakpointKey(for: model)
+                let pattern = endpointBreakpointPattern(for: model)
+                let method = endpointBreakpointMethod(for: model)
+                let pausedKey = "\(method?.rawValue ?? "GET") \(pattern)"
                 cell.configureBreakpoint(
                     visible: true,
-                    state: breakpointRibbonState(for: endpointKey),
-                    pausedPhase: pausedPhasesByEndpointKey[endpointKey]
+                    state: breakpointState.ribbonState(urlPattern: pattern, method: method),
+                    pausedPhase: pausedPhasesByEndpointKey[pausedKey]
                 ) { [weak self] in
-                    if breakpointState.quickBreakpointKeys.contains(endpointKey) {
-                        breakpointState.quickBreakpointKeys.remove(endpointKey)
-                    } else {
-                        breakpointState.quickBreakpointKeys.insert(endpointKey)
-                    }
+                    breakpointState.toggleRule(urlPattern: pattern, method: method)
                     self?.tableView.reloadData()
                 }
             } else {
