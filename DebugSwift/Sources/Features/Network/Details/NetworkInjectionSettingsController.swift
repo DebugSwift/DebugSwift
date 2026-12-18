@@ -48,6 +48,11 @@ final class NetworkInjectionSettingsController: BaseTableController {
         super.viewDidLoad()
         setupUI()
     }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        tableView.reloadData()
+    }
     
     private func setupUI() {
         title = "Network Injection"
@@ -123,7 +128,8 @@ final class NetworkInjectionSettingsController: BaseTableController {
         case .rewrite:
             handleRewriteSelection(row: indexPath.row)
         case .breakpoints:
-            break
+            let controller = NetworkDebugSettingsController()
+            navigationController?.pushViewController(controller, animated: true)
         }
     }
     
@@ -253,18 +259,15 @@ final class NetworkInjectionSettingsController: BaseTableController {
         cell.backgroundColor = .black
         cell.textLabel?.textColor = .white
         cell.detailTextLabel?.textColor = .lightGray
-        cell.selectionStyle = .none
 
-        cell.textLabel?.text = "Enable Breakpoints"
-        let toggle = UISwitch()
-        toggle.isOn = NetworkBreakpointListState.shared.isGlobalEnabled
-        toggle.addTarget(self, action: #selector(breakpointsToggled(_:)), for: .valueChanged)
-        cell.accessoryView = toggle
+        let breakpointState = NetworkBreakpointListState.shared
+        let rules = breakpointState.rules
+        let enabledRules = rules.filter(\.isEnabled).count
+        let status = breakpointState.isGlobalEnabled ? "On" : "Off"
+        cell.textLabel?.text = "Network Breakpoints"
+        cell.detailTextLabel?.text = "\(status) • \(enabledRules)/\(rules.count)"
+        cell.accessoryType = .disclosureIndicator
         return cell
-    }
-
-    @objc private func breakpointsToggled(_ sender: UISwitch) {
-        NetworkBreakpointListState.shared.isGlobalEnabled = sender.isOn
     }
     
     // MARK: - Actions
