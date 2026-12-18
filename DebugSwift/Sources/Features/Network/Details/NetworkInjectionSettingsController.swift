@@ -14,12 +14,14 @@ final class NetworkInjectionSettingsController: BaseTableController {
         case delay
         case failure
         case rewrite
+        case breakpoints
         
         var title: String {
             switch self {
             case .delay: return "REQUEST DELAY INJECTION"
             case .failure: return "NETWORK FAILURE INJECTION"
             case .rewrite: return "RESPONSE MODIFIER"
+            case .breakpoints: return "BREAKPOINTS"
             }
         }
     }
@@ -70,6 +72,8 @@ final class NetworkInjectionSettingsController: BaseTableController {
             return failureConfig.isEnabled ? (failureConfig.failureType.isHTTPError ? 6 : 5) : 1
         case .rewrite:
             return 1
+        case .breakpoints:
+            return 1
         }
     }
     
@@ -82,6 +86,8 @@ final class NetworkInjectionSettingsController: BaseTableController {
         switch sectionType {
         case .rewrite:
             return "Warning: Broad wildcard patterns (such as *) and many rewrite rules can reduce network matching performance."
+        case .breakpoints:
+            return "When enabled, a breakpoint gutter appears on HTTP requests in the Network list."
         case .delay, .failure:
             return nil
         }
@@ -99,6 +105,8 @@ final class NetworkInjectionSettingsController: BaseTableController {
             return failureCell(for: indexPath.row)
         case .rewrite:
             return rewriteCell(for: indexPath.row)
+        case .breakpoints:
+            return breakpointCell(for: indexPath.row)
         }
     }
     
@@ -114,6 +122,8 @@ final class NetworkInjectionSettingsController: BaseTableController {
             handleFailureSelection(row: indexPath.row)
         case .rewrite:
             handleRewriteSelection(row: indexPath.row)
+        case .breakpoints:
+            break
         }
     }
     
@@ -234,6 +244,27 @@ final class NetworkInjectionSettingsController: BaseTableController {
         }
         
         return cell
+    }
+
+    // MARK: - Breakpoint Cells
+
+    private func breakpointCell(for row: Int) -> UITableViewCell {
+        let cell = UITableViewCell(style: .value1, reuseIdentifier: "Cell")
+        cell.backgroundColor = .black
+        cell.textLabel?.textColor = .white
+        cell.detailTextLabel?.textColor = .lightGray
+        cell.selectionStyle = .none
+
+        cell.textLabel?.text = "Enable Breakpoints"
+        let toggle = UISwitch()
+        toggle.isOn = NetworkBreakpointListState.shared.isGlobalEnabled
+        toggle.addTarget(self, action: #selector(breakpointsToggled(_:)), for: .valueChanged)
+        cell.accessoryView = toggle
+        return cell
+    }
+
+    @objc private func breakpointsToggled(_ sender: UISwitch) {
+        NetworkBreakpointListState.shared.isGlobalEnabled = sender.isOn
     }
     
     // MARK: - Actions

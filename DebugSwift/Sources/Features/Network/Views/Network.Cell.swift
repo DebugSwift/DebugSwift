@@ -38,6 +38,8 @@ final class NetworkTableViewCell: UITableViewCell {
         )
         label.adjustsFontForContentSizeCategory = true
         label.textAlignment = .right
+        label.setContentHuggingPriority(.required, for: .horizontal)
+        label.setContentCompressionResistancePriority(.required, for: .horizontal)
         return label
     }()
 
@@ -113,9 +115,39 @@ final class NetworkTableViewCell: UITableViewCell {
         return view
     }()
 
+    private let breakpointGutterView: NetworkBreakpointGutterView = {
+        let view = NetworkBreakpointGutterView()
+        view.isHidden = true
+        return view
+    }()
+
+    private let pausedPhaseBadgeLabel: UILabel = {
+        let label = UILabel()
+        label.font = UIFontMetrics(forTextStyle: .caption2).scaledFont(
+            for: .monospacedSystemFont(ofSize: 11, weight: .semibold)
+        )
+        label.adjustsFontForContentSizeCategory = true
+        label.textAlignment = .center
+        label.layer.cornerRadius = 6
+        label.layer.masksToBounds = true
+        label.isHidden = true
+        return label
+    }()
+
+    private var gutterWidthConstraint: NSLayoutConstraint?
+
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         setupUI()
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        breakpointGutterView.reset()
+        breakpointGutterView.isHidden = true
+        gutterWidthConstraint?.constant = 0
+        pausedPhaseBadgeLabel.isHidden = true
+        contentView.backgroundColor = DebugSwiftTheme.Colors.canvas
     }
 
     required init?(coder: NSCoder) {
@@ -150,6 +182,32 @@ final class NetworkTableViewCell: UITableViewCell {
         .compactMap { $0 }
         .joined(separator: ", ")
         accessibilityTraits = .button
+    }
+
+    func configureBreakpoint(
+        visible: Bool,
+        state: BreakpointRibbonState,
+        pausedPhase: BreakpointPhase? = nil,
+        onToggle: (() -> Void)? = nil
+    ) {
+        breakpointGutterView.isHidden = !visible
+        gutterWidthConstraint?.constant = visible ? NetworkBreakpointGutterView.expandedWidth : 0
+        breakpointGutterView.configure(state: state, onToggle: onToggle)
+
+        if let pausedPhase {
+            contentView.backgroundColor = DebugSwiftTheme.Colors.success.withAlphaComponent(0.14)
+            performanceIndicatorView.backgroundColor = DebugSwiftTheme.Colors.success
+            pausedPhaseBadgeLabel.text = " ▶ \(pausedPhase.rawValue) "
+            pausedPhaseBadgeLabel.textColor = pausedPhase.tintColor
+            pausedPhaseBadgeLabel.backgroundColor = pausedPhase.tintColor.withAlphaComponent(0.18)
+            pausedPhaseBadgeLabel.isHidden = false
+            statusCodeLabel.text = "PAUSED"
+            statusCodeLabel.textColor = DebugSwiftTheme.Colors.success
+            errorIndicator.isHidden = true
+        } else {
+            contentView.backgroundColor = DebugSwiftTheme.Colors.canvas
+            pausedPhaseBadgeLabel.isHidden = true
+        }
     }
     
     private func formatURL(_ urlString: String?) -> String {
@@ -282,8 +340,8 @@ final class NetworkTableViewCell: UITableViewCell {
     }
 
     func setupViews() {
-        [methodLabel, numberLabel, statusCodeLabel, descriptionLabel, 
-         timestampLabel, performanceIndicatorView, sizeLabel, durationLabel,
+        [breakpointGutterView, pausedPhaseBadgeLabel, methodLabel, numberLabel, statusCodeLabel,
+         descriptionLabel, timestampLabel, performanceIndicatorView, sizeLabel, durationLabel,
          contentTypeIndicator, errorIndicator].forEach {
             contentView.addSubview($0)
             $0.translatesAutoresizingMaskIntoConstraints = false
@@ -296,9 +354,17 @@ final class NetworkTableViewCell: UITableViewCell {
     }
 
     private func setupConstraints() {
+        let gutterWidth = breakpointGutterView.widthAnchor.constraint(equalToConstant: 0)
+        gutterWidthConstraint = gutterWidth
+
         NSLayoutConstraint.activate([
+            breakpointGutterView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            breakpointGutterView.topAnchor.constraint(equalTo: contentView.topAnchor),
+            breakpointGutterView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            gutterWidth,
+
             // Performance indicator (left edge)
-            performanceIndicatorView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 8),
+            performanceIndicatorView.leadingAnchor.constraint(equalTo: breakpointGutterView.trailingAnchor, constant: 8),
             performanceIndicatorView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 8),
             performanceIndicatorView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -8),
             performanceIndicatorView.widthAnchor.constraint(equalToConstant: 4),
@@ -312,11 +378,15 @@ final class NetworkTableViewCell: UITableViewCell {
             numberLabel.leadingAnchor.constraint(equalTo: methodLabel.trailingAnchor, constant: 4),
             numberLabel.centerYAnchor.constraint(equalTo: methodLabel.centerYAnchor),
             numberLabel.widthAnchor.constraint(equalToConstant: 30),
+
+            pausedPhaseBadgeLabel.leadingAnchor.constraint(equalTo: numberLabel.trailingAnchor, constant: 6),
+            pausedPhaseBadgeLabel.centerYAnchor.constraint(equalTo: methodLabel.centerYAnchor),
+            pausedPhaseBadgeLabel.trailingAnchor.constraint(lessThanOrEqualTo: errorIndicator.leadingAnchor, constant: -6),
             
             // Status code (right side)
             statusCodeLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
             statusCodeLabel.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 8),
-            statusCodeLabel.widthAnchor.constraint(equalToConstant: 50),
+            statusCodeLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 50),
             
             // Error indicator
             errorIndicator.trailingAnchor.constraint(equalTo: statusCodeLabel.leadingAnchor, constant: -4),
