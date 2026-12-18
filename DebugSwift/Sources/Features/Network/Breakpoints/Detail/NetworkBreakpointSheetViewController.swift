@@ -13,14 +13,47 @@ final class NetworkBreakpointSheetViewController: UITableViewController {
         var value: String
     }
 
-    struct Snapshot: Sendable {
+    struct Snapshot: Equatable, Sendable {
         var phase: BreakpointPhase
         var method: String
         var endpoint: String
         var statusCode: Int?
         var headers: [HeaderItem]
         var body: String
+        var rawBodyData: Data?
+        var isBinaryBody: Bool
+        var isBodyModified: Bool
         var remainingSeconds: Int
+
+        init(
+            phase: BreakpointPhase,
+            method: String,
+            endpoint: String,
+            statusCode: Int?,
+            headers: [HeaderItem],
+            body: String,
+            rawBodyData: Data? = nil,
+            isBinaryBody: Bool = false,
+            isBodyModified: Bool = false,
+            remainingSeconds: Int
+        ) {
+            self.phase = phase
+            self.method = method
+            self.endpoint = endpoint
+            self.statusCode = statusCode
+            self.headers = headers
+            self.body = body
+            self.rawBodyData = rawBodyData
+            self.isBinaryBody = isBinaryBody
+            self.isBodyModified = isBodyModified
+            self.remainingSeconds = remainingSeconds
+        }
+
+        func hasEdits(comparedTo original: Snapshot) -> Bool {
+            statusCode != original.statusCode
+                || headers != original.headers
+                || isBodyModified
+        }
     }
 
     private enum Section: Int {
@@ -38,16 +71,22 @@ final class NetworkBreakpointSheetViewController: UITableViewController {
     private var snapshot: Snapshot
     private var isModified = false
 
+    var currentSnapshot: Snapshot { snapshot }
+
     private let statusCodeField = UITextField()
     private let bodyTextView = UITextView()
+    private var bodyKeyboardToolbar: UIToolbar?
+    private var jsonStatusWorkItem: DispatchWorkItem?
     private weak var overviewDetailLabel: UILabel?
     private let codeFont = UIFontMetrics(forTextStyle: .footnote).scaledFont(
         for: .monospacedSystemFont(ofSize: 13, weight: .regular)
     )
 
-    init(snapshot: Snapshot) {
-        self.originalSnapshot = snapshot
+    init(snapshot: Snapshot, originalSnapshot: Snapshot? = nil) {
+        let baseline = originalSnapshot ?? snapshot
+        self.originalSnapshot = baseline
         self.snapshot = snapshot
+        self.isModified = snapshot.hasEdits(comparedTo: baseline)
         super.init(style: .insetGrouped)
     }
 
@@ -58,9 +97,13 @@ final class NetworkBreakpointSheetViewController: UITableViewController {
 
     static func makePresentedNavigationController(
         snapshot: Snapshot,
+        originalSnapshot: Snapshot? = nil,
         configure: (NetworkBreakpointSheetViewController) -> Void = { _ in }
     ) -> UINavigationController {
-        let controller = NetworkBreakpointSheetViewController(snapshot: snapshot)
+        let controller = NetworkBreakpointSheetViewController(
+            snapshot: snapshot,
+            originalSnapshot: originalSnapshot
+        )
         configure(controller)
         let nav = UINavigationController(rootViewController: controller)
         nav.overrideUserInterfaceStyle = .dark
@@ -77,7 +120,7 @@ final class NetworkBreakpointSheetViewController: UITableViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         setupUI()
-        applySnapshot(snapshot)
+        refreshAllUI()
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -85,10 +128,17 @@ final class NetworkBreakpointSheetViewController: UITableViewController {
         navigationController?.setToolbarHidden(false, animated: animated)
     }
 
-    func applySnapshot(_ newSnapshot: Snapshot) {
-        originalSnapshot = newSnapshot
-        snapshot = newSnapshot
-        isModified = false
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        jsonStatusWorkItem?.cancel()
+        jsonStatusWorkItem = nil
+    }
+
+    func applySnapshot(_ newSnapshot: Snapshot, originalSnapshot: Snapshot? = nil) {
+        let baseline = originalSnapshot ?? newSnapshot
+        self.originalSnapshot = baseline
+        self.snapshot = newSnapshot
+        self.isModified = newSnapshot.hasEdits(comparedTo: baseline)
         refreshAllUI()
     }
 
@@ -164,6 +214,8 @@ final class NetworkBreakpointSheetViewController: UITableViewController {
         )
         statusCodeField.adjustsFontForContentSizeCategory = true
         statusCodeField.addTarget(self, action: #selector(statusCodeChanged), for: .editingChanged)
+        statusCodeField.translatesAutoresizingMaskIntoConstraints = false
+        statusCodeField.widthAnchor.constraint(equalToConstant: 80).isActive = true
 
         let statusToolbar = UIToolbar()
         statusToolbar.sizeToFit()
@@ -182,6 +234,8 @@ final class NetworkBreakpointSheetViewController: UITableViewController {
         bodyTextView.smartQuotesType = .no
         bodyTextView.smartDashesType = .no
         bodyTextView.delegate = self
+        bodyTextView.translatesAutoresizingMaskIntoConstraints = false
+        bodyTextView.heightAnchor.constraint(greaterThanOrEqualToConstant: 220).isActive = true
 
         let kbToolbar = UIToolbar()
         kbToolbar.sizeToFit()
@@ -191,23 +245,41 @@ final class NetworkBreakpointSheetViewController: UITableViewController {
             UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil),
             UIBarButtonItem(title: "Done", style: .done, target: self, action: #selector(dismissKeyboard))
         ]
+        bodyKeyboardToolbar = kbToolbar
         bodyTextView.inputAccessoryView = kbToolbar
     }
 
     // MARK: - Refresh
 
     private func refreshAllUI() {
+        jsonStatusWorkItem?.cancel()
+        jsonStatusWorkItem = nil
         title = snapshot.phase == .request ? "Edit Request" : "Edit Response"
+        navigationItem.rightBarButtonItem?.isEnabled = true
+        bodyTextView.isEditable = !snapshot.isBinaryBody
+        bodyTextView.inputAccessoryView = snapshot.isBinaryBody ? nil : bodyKeyboardToolbar
         applyHighlightedBody(snapshot.body)
         tableView.reloadData()
     }
 
+    private func reloadAfterHeaderChange() {
+        isModified = snapshot.hasEdits(comparedTo: originalSnapshot)
+        navigationItem.rightBarButtonItem?.isEnabled = true
+        tableView.reloadData()
+    }
+
     private func applyHighlightedBody(_ text: String) {
-        if let data = text.data(using: .utf8),
-           let obj = try? JSONSerialization.jsonObject(with: data),
-           let pretty = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]),
-           let prettyString = String(data: pretty, encoding: .utf8) {
-            bodyTextView.attributedText = JSONHighlighter.attributedString(from: prettyString, font: codeFont)
+        if snapshot.isBinaryBody {
+            bodyTextView.attributedText = NSAttributedString(
+                string: text,
+                attributes: [.font: codeFont, .foregroundColor: UIColor.secondaryLabel]
+            )
+            return
+        }
+        if !text.isEmpty,
+           let data = text.data(using: .utf8),
+           (try? JSONSerialization.jsonObject(with: data)) != nil {
+            bodyTextView.attributedText = JSONHighlighter.attributedString(from: text, font: codeFont)
         } else {
             bodyTextView.attributedText = NSAttributedString(
                 string: text,
@@ -216,13 +288,49 @@ final class NetworkBreakpointSheetViewController: UITableViewController {
         }
     }
 
-    private func jsonStatusDescription(for text: String) -> String {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func jsonStatusDescription(for current: Snapshot) -> String {
+        if current.isBinaryBody {
+            return "Binary payload (read-only — raw bytes preserved on Execute)"
+        }
+        let trimmed = current.body.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return "Empty body" }
         if let data = trimmed.data(using: .utf8), (try? JSONSerialization.jsonObject(with: data)) != nil {
             return "Valid JSON"
         }
         return "Plain text / non-JSON"
+    }
+
+    private func makeResetButton() -> UIButton {
+        let resetButton = UIButton(type: .system)
+        resetButton.setTitle("Reset", for: .normal)
+        resetButton.sizeToFit()
+        resetButton.addTarget(self, action: #selector(resetEditsTapped), for: .touchUpInside)
+        return resetButton
+    }
+
+    private func syncModificationStateUI(updateBodyFooter: Bool = false) {
+        isModified = snapshot.hasEdits(comparedTo: originalSnapshot)
+        applyOverviewSubtitle(to: overviewDetailLabel)
+
+        if let overviewCell = tableView.cellForRow(at: IndexPath(row: 0, section: Section.overview.rawValue)) {
+            if isModified, overviewCell.accessoryView == nil {
+                overviewCell.accessoryView = makeResetButton()
+            } else if !isModified, overviewCell.accessoryView != nil {
+                overviewCell.accessoryView = nil
+            }
+        }
+
+        guard updateBodyFooter else { return }
+        jsonStatusWorkItem?.cancel()
+        let currentSnapshot = snapshot
+        let workItem = DispatchWorkItem { [weak self] in
+            guard let self,
+                  let footer = self.tableView.footerView(forSection: Section.body.rawValue) else { return }
+            footer.textLabel?.text = self.jsonStatusDescription(for: currentSnapshot)
+            footer.setNeedsLayout()
+        }
+        jsonStatusWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: workItem)
     }
 
     // MARK: - Actions
@@ -259,6 +367,7 @@ final class NetworkBreakpointSheetViewController: UITableViewController {
     }
 
     @objc private func formatJSONTapped() {
+        guard !snapshot.isBinaryBody else { return }
         let source = bodyTextView.text ?? ""
         guard let data = source.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data),
@@ -267,8 +376,9 @@ final class NetworkBreakpointSheetViewController: UITableViewController {
             return
         }
         snapshot.body = formatted
-        isModified = true
+        snapshot.isBodyModified = formatted != originalSnapshot.body
         bodyTextView.attributedText = JSONHighlighter.attributedString(from: formatted, font: codeFont)
+        syncModificationStateUI(updateBodyFooter: true)
     }
 
     @objc private func copyBodyTapped() {
@@ -277,7 +387,9 @@ final class NetworkBreakpointSheetViewController: UITableViewController {
 
     @objc private func resetEditsTapped() {
         view.endEditing(true)
+        let currentRemaining = snapshot.remainingSeconds
         snapshot = originalSnapshot
+        snapshot.remainingSeconds = currentRemaining
         isModified = false
         refreshAllUI()
     }
@@ -291,9 +403,11 @@ final class NetworkBreakpointSheetViewController: UITableViewController {
         if let code = Int(limited), (100...599).contains(code) {
             snapshot.statusCode = code
             statusCodeField.textColor = statusCodeColor(code)
-            isModified = true
+            navigationItem.rightBarButtonItem?.isEnabled = true
+            syncModificationStateUI()
         } else {
             statusCodeField.textColor = .label
+            navigationItem.rightBarButtonItem?.isEnabled = false
         }
     }
 
@@ -330,7 +444,7 @@ final class NetworkBreakpointSheetViewController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         guard Section(rawValue: section) == .body else { return nil }
-        return jsonStatusDescription(for: snapshot.body)
+        return jsonStatusDescription(for: snapshot)
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
@@ -352,11 +466,7 @@ final class NetworkBreakpointSheetViewController: UITableViewController {
                 applyOverviewSubtitle(to: cell.detailTextLabel)
 
                 if isModified {
-                    let resetButton = UIButton(type: .system)
-                    resetButton.setTitle("Reset", for: .normal)
-                    resetButton.sizeToFit()
-                    resetButton.addTarget(self, action: #selector(resetEditsTapped), for: .touchUpInside)
-                    cell.accessoryView = resetButton
+                    cell.accessoryView = makeResetButton()
                 }
                 return cell
             } else {
@@ -366,12 +476,10 @@ final class NetworkBreakpointSheetViewController: UITableViewController {
                 cell.textLabel?.text = "HTTP Status Code"
                 statusCodeField.text = "\(code)"
                 statusCodeField.textColor = statusCodeColor(code)
-                statusCodeField.translatesAutoresizingMaskIntoConstraints = false
                 cell.contentView.addSubview(statusCodeField)
                 NSLayoutConstraint.activate([
                     statusCodeField.centerYAnchor.constraint(equalTo: cell.contentView.centerYAnchor),
-                    statusCodeField.trailingAnchor.constraint(equalTo: cell.contentView.trailingAnchor, constant: -16),
-                    statusCodeField.widthAnchor.constraint(equalToConstant: 80)
+                    statusCodeField.trailingAnchor.constraint(equalTo: cell.contentView.trailingAnchor, constant: -16)
                 ])
                 return cell
             }
@@ -403,14 +511,12 @@ final class NetworkBreakpointSheetViewController: UITableViewController {
         case .body:
             let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
             cell.selectionStyle = .none
-            bodyTextView.translatesAutoresizingMaskIntoConstraints = false
             cell.contentView.addSubview(bodyTextView)
             NSLayoutConstraint.activate([
                 bodyTextView.topAnchor.constraint(equalTo: cell.contentView.topAnchor, constant: 8),
                 bodyTextView.bottomAnchor.constraint(equalTo: cell.contentView.bottomAnchor, constant: -8),
                 bodyTextView.leadingAnchor.constraint(equalTo: cell.contentView.leadingAnchor, constant: 12),
-                bodyTextView.trailingAnchor.constraint(equalTo: cell.contentView.trailingAnchor, constant: -12),
-                bodyTextView.heightAnchor.constraint(greaterThanOrEqualToConstant: 220)
+                bodyTextView.trailingAnchor.constraint(equalTo: cell.contentView.trailingAnchor, constant: -12)
             ])
             return cell
 
@@ -447,11 +553,11 @@ final class NetworkBreakpointSheetViewController: UITableViewController {
                 ) { [weak self] key, value in
                     guard let self, !key.isEmpty else { return }
                     self.snapshot.headers.append(HeaderItem(key: key, value: value))
-                    self.isModified = true
-                    self.refreshAllUI()
+                    self.reloadAfterHeaderChange()
                 }
                 navigationController?.pushViewController(editor, animated: true)
             } else {
+                guard indexPath.row < snapshot.headers.count else { return }
                 let item = snapshot.headers[indexPath.row]
                 let editor = BreakpointFieldEditViewController(
                     title: "Edit Header",
@@ -459,10 +565,9 @@ final class NetworkBreakpointSheetViewController: UITableViewController {
                     value: item.value,
                     isKeyEditable: true
                 ) { [weak self] key, value in
-                    guard let self, !key.isEmpty else { return }
+                    guard let self, !key.isEmpty, indexPath.row < self.snapshot.headers.count else { return }
                     self.snapshot.headers[indexPath.row] = HeaderItem(key: key, value: value)
-                    self.isModified = true
-                    self.refreshAllUI()
+                    self.reloadAfterHeaderChange()
                 }
                 navigationController?.pushViewController(editor, animated: true)
             }
@@ -483,8 +588,7 @@ final class NetworkBreakpointSheetViewController: UITableViewController {
     ) {
         guard editingStyle == .delete, indexPath.row < snapshot.headers.count else { return }
         snapshot.headers.remove(at: indexPath.row)
-        isModified = true
-        refreshAllUI()
+        reloadAfterHeaderChange()
     }
 }
 
@@ -498,8 +602,11 @@ extension NetworkBreakpointSheetViewController: UITextViewDelegate, UIAdaptivePr
     }
 
     func textViewDidChange(_ textView: UITextView) {
-        snapshot.body = textView.text ?? ""
-        isModified = true
+        guard !snapshot.isBinaryBody else { return }
+        let updatedText = textView.text ?? ""
+        snapshot.body = updatedText
+        snapshot.isBodyModified = updatedText != originalSnapshot.body
+        syncModificationStateUI(updateBodyFooter: true)
     }
 
     func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {

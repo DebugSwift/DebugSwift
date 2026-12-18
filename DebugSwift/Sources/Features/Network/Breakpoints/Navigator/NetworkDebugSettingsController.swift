@@ -155,15 +155,22 @@ final class NetworkDebugSettingsController: BaseTableController {
     private func presentRuleEditor(rule: NetworkBreakpointRule?) {
         let editor = NetworkBreakpointRuleEditViewController(rule: rule) { [weak self] savedRule in
             guard let self else { return }
-            if let index = self.state.rules.firstIndex(where: { $0.id == savedRule.id }) {
-                self.state.rules[index] = savedRule
-            } else {
-                self.state.rules.insert(savedRule, at: 0)
+            self.state.mutateRules { updated in
+                if let index = updated.firstIndex(where: { $0.id == savedRule.id }) {
+                    var merged = savedRule
+                    merged.hitCount = updated[index].hitCount
+                    updated[index] = merged
+                } else {
+                    updated.insert(savedRule, at: 0)
+                }
             }
             self.refreshUI()
         } onDelete: { [weak self] ruleID in
-            self?.state.rules.removeAll { $0.id == ruleID }
-            self?.refreshUI()
+            guard let self else { return }
+            self.state.mutateRules { updated in
+                updated.removeAll { $0.id == ruleID }
+            }
+            self.refreshUI()
         }
 
         let nav = UINavigationController(rootViewController: editor)
@@ -189,7 +196,7 @@ final class NetworkDebugSettingsController: BaseTableController {
         )
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
         alert.addAction(UIAlertAction(title: "Clear All", style: .destructive) { [weak self] _ in
-            self?.state.rules.removeAll()
+            self?.state.rules = []
             self?.refreshUI()
         })
         present(alert, animated: true)
@@ -236,15 +243,20 @@ final class NetworkDebugSettingsController: BaseTableController {
             return cell
         }
 
-        let cell = tableView.dequeueReusableCell(
+        guard let cell = tableView.dequeueReusableCell(
             withIdentifier: NetworkBreakpointRuleCell.reuseIdentifier,
             for: indexPath
-        ) as! NetworkBreakpointRuleCell
+        ) as? NetworkBreakpointRuleCell else {
+            return UITableViewCell()
+        }
         let rule = filteredRules[indexPath.row]
+        let ruleID = rule.id
         cell.configure(rule: rule, isGlobalEnabled: state.isGlobalEnabled) { [weak self] in
-            guard let self,
-                  let idx = self.state.rules.firstIndex(where: { $0.id == rule.id }) else { return }
-            self.state.rules[idx].isEnabled.toggle()
+            guard let self else { return }
+            self.state.mutateRules { updated in
+                guard let idx = updated.firstIndex(where: { $0.id == ruleID }) else { return }
+                updated[idx].isEnabled.toggle()
+            }
             self.refreshUI()
         }
         return cell
@@ -265,8 +277,10 @@ final class NetworkDebugSettingsController: BaseTableController {
         forRowAt indexPath: IndexPath
     ) {
         guard editingStyle == .delete, !filteredRules.isEmpty else { return }
-        let rule = filteredRules[indexPath.row]
-        state.rules.removeAll { $0.id == rule.id }
+        let ruleID = filteredRules[indexPath.row].id
+        state.mutateRules { updated in
+            updated.removeAll { $0.id == ruleID }
+        }
         refreshUI()
     }
 }

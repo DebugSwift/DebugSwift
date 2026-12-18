@@ -882,11 +882,12 @@ extension NetworkViewController: UITableViewDelegate, UITableViewDataSource {
             if currentMode == .http, breakpointState.isGlobalEnabled {
                 let pattern = endpointBreakpointPattern(for: model)
                 let method = endpointBreakpointMethod(for: model)
+                let url = model.url
                 cell.configureBreakpoint(
                     visible: true,
-                    state: breakpointState.ribbonState(urlPattern: pattern, method: method)
+                    state: breakpointState.ribbonState(url: url, fallbackPattern: pattern, method: method)
                 ) { [weak self] in
-                    breakpointState.toggleRule(urlPattern: pattern, method: method)
+                    breakpointState.toggleRule(url: url, fallbackPattern: pattern, method: method)
                     self?.tableView.reloadData()
                 }
             } else {
