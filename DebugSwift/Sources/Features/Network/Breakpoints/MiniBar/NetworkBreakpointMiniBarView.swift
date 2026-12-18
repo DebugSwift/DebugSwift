@@ -59,7 +59,7 @@ final class NetworkBreakpointMiniBarView: UIView {
     }
 
     static func show(
-        snapshot: NetworkBreakpointSheetViewController.Snapshot,
+        snapshot: NetworkBreakpointSnapshot,
         isModified: Bool = false,
         totalSeconds: Int = 60,
         onExpand: @escaping () -> Void,
@@ -154,7 +154,7 @@ final class NetworkBreakpointMiniBarView: UIView {
     }
 
     func configure(
-        snapshot: NetworkBreakpointSheetViewController.Snapshot,
+        snapshot: NetworkBreakpointSnapshot,
         isModified: Bool = false,
         totalSeconds: Int = 60
     ) {

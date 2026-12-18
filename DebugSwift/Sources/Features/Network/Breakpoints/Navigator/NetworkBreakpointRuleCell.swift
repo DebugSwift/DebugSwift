@@ -13,7 +13,6 @@ final class NetworkBreakpointRuleCell: UITableViewCell {
     private let ribbonButton = UIButton(type: .custom)
     private let patternLabel = UILabel()
     private let metadataLabel = UILabel()
-    private let hitsLabel = UILabel()
     private var onToggle: (() -> Void)?
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
@@ -31,7 +30,6 @@ final class NetworkBreakpointRuleCell: UITableViewCell {
         onToggle = nil
         patternLabel.attributedText = nil
         metadataLabel.attributedText = nil
-        hitsLabel.text = nil
     }
 
     func configure(rule: NetworkBreakpointRule, isGlobalEnabled: Bool, onToggle: @escaping () -> Void) {
@@ -47,7 +45,6 @@ final class NetworkBreakpointRuleCell: UITableViewCell {
             isActive: isGlobalEnabled && rule.isEnabled
         )
         metadataLabel.attributedText = formattedMetadata(rule: rule)
-        hitsLabel.text = rule.hitCount > 0 ? "\(rule.hitCount) hits" : nil
     }
 
     private func setup() {
@@ -75,16 +72,7 @@ final class NetworkBreakpointRuleCell: UITableViewCell {
         metadataLabel.adjustsFontForContentSizeCategory = true
         metadataLabel.numberOfLines = 1
 
-        hitsLabel.translatesAutoresizingMaskIntoConstraints = false
-        hitsLabel.font = UIFontMetrics(forTextStyle: .caption2).scaledFont(
-            for: .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-        )
-        hitsLabel.adjustsFontForContentSizeCategory = true
-        hitsLabel.textColor = DebugSwiftTheme.Colors.secondaryText
-        hitsLabel.setContentHuggingPriority(.required, for: .horizontal)
-        hitsLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-
-        [ribbonButton, patternLabel, metadataLabel, hitsLabel].forEach { contentView.addSubview($0) }
+        [ribbonButton, patternLabel, metadataLabel].forEach { contentView.addSubview($0) }
 
         NSLayoutConstraint.activate([
             ribbonButton.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 6),
@@ -98,11 +86,8 @@ final class NetworkBreakpointRuleCell: UITableViewCell {
 
             metadataLabel.topAnchor.constraint(equalTo: patternLabel.bottomAnchor, constant: 4),
             metadataLabel.leadingAnchor.constraint(equalTo: patternLabel.leadingAnchor),
-            metadataLabel.trailingAnchor.constraint(lessThanOrEqualTo: hitsLabel.leadingAnchor, constant: -8),
-            metadataLabel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -10),
-
-            hitsLabel.centerYAnchor.constraint(equalTo: metadataLabel.centerYAnchor),
-            hitsLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -8)
+            metadataLabel.trailingAnchor.constraint(equalTo: patternLabel.trailingAnchor),
+            metadataLabel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -10)
         ])
     }
 

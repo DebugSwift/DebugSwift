@@ -183,8 +183,7 @@ public final class CustomHTTPProtocol: URLProtocol, @unchecked Sendable {
                 let initialOutgoingRequest = outgoingRequest
                 breakpointTask = Task { @Sendable [weak self] in
                     let decision = await NetworkBreakpointManager.shared.interceptRequest(
-                        initialOutgoingRequest,
-                        rule: breakpointRule
+                        initialOutgoingRequest
                     )
                     guard let self, !Task.isCancelled else { return }
                     self.performOnLoaderThread { [weak self] in
@@ -824,8 +823,7 @@ extension CustomHTTPProtocol: URLSessionDataDelegate {
                     let decision = await NetworkBreakpointManager.shared.interceptResponse(
                         request: targetRequest,
                         response: bufferedResponse,
-                        data: bufferedData,
-                        rule: breakpointRule
+                        data: bufferedData
                     )
                     guard let self, !Task.isCancelled else { return }
                     self.performOnLoaderThread { [weak self] in

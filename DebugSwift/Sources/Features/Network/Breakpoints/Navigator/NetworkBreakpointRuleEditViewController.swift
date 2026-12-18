@@ -140,8 +140,7 @@ final class NetworkBreakpointRuleEditViewController: BaseTableController {
             httpMethod: httpMethod,
             isEnabled: existingRule?.isEnabled ?? true,
             breakOnRequest: breakOnRequest,
-            breakOnResponse: breakOnResponse,
-            hitCount: existingRule?.hitCount ?? 0
+            breakOnResponse: breakOnResponse
         )
         onSave(rule)
         dismiss(animated: true)
