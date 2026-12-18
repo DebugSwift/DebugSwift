@@ -23,6 +23,20 @@ final class NetworkViewController: BaseController, MainFeatureType {
     )
     private var tableTopToStatsConstraint: NSLayoutConstraint?
     private var tableTopToSegmentConstraint: NSLayoutConstraint?
+    private var tableBottomToSafeAreaConstraint: NSLayoutConstraint?
+    private var tableBottomToDockedBarConstraint: NSLayoutConstraint?
+
+    var onInspectPausedBreakpoint: (() -> Void)?
+
+    private var pausedCount = 0
+    private var pausedPhasesByEndpointKey: [String: BreakpointPhase] = [:]
+
+    private let dockedDebugBarView: NetworkDebugDockedBarView = {
+        let view = NetworkDebugDockedBarView()
+        view.translatesAutoresizingMaskIntoConstraints = false
+        view.isHidden = true
+        return view
+    }()
 
     private let segmentedControl: UISegmentedControl = {
         let items = ["HTTP", "WebSocket", "WebView"]
@@ -88,6 +102,7 @@ final class NetworkViewController: BaseController, MainFeatureType {
         super.viewDidLoad()
         setupSegmentedControl()
         setupHTTPStatsView()
+        setupDockedDebugBar()
         setupTableView()
         setupSearchBar()
         setupFilterButton()
@@ -356,10 +371,71 @@ final class NetworkViewController: BaseController, MainFeatureType {
 
         tableTopToStatsConstraint?.isActive = showsHTTPControls
         tableTopToSegmentConstraint?.isActive = !showsHTTPControls
+        updateDockedDebugBarVisibility(animated: false)
 
-        UIView.animate(withDuration: 0.3) {
+        let duration = UIAccessibility.isReduceMotionEnabled ? 0.0 : 0.3
+        UIView.animate(withDuration: duration) {
             self.view.layoutIfNeeded()
         }
+    }
+
+    // MARK: - Breakpoint List Controls (Phase 1 UI)
+
+    private func setupDockedDebugBar() {
+        view.addSubview(dockedDebugBarView)
+        dockedDebugBarView.onInspectTapped = { [weak self] in
+            self?.onInspectPausedBreakpoint?()
+        }
+
+        NSLayoutConstraint.activate([
+            dockedDebugBarView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            dockedDebugBarView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
+            dockedDebugBarView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
+        ])
+    }
+
+    func updateBreakpointPausedState(
+        count: Int,
+        activePath: String,
+        pausedPhases: [String: BreakpointPhase] = [:]
+    ) {
+        pausedCount = max(0, count)
+        pausedPhasesByEndpointKey = pausedPhases
+        dockedDebugBarView.configure(pausedCount: pausedCount, activePath: activePath)
+        updateDockedDebugBarVisibility(animated: true)
+        if currentMode == .http {
+            tableView.reloadData()
+        }
+    }
+
+    private func updateDockedDebugBarVisibility(animated: Bool) {
+        let shouldShow = currentMode == .http && pausedCount > 0
+        guard dockedDebugBarView.isHidden == shouldShow else { return }
+
+        dockedDebugBarView.isHidden = !shouldShow
+        tableBottomToSafeAreaConstraint?.isActive = !shouldShow
+        tableBottomToDockedBarConstraint?.isActive = shouldShow
+
+        if animated {
+            UIView.animate(withDuration: 0.2) {
+                self.view.layoutIfNeeded()
+            }
+        }
+    }
+
+    private func endpointBreakpointKey(for model: HttpModel) -> String {
+        let method = (model.method ?? "GET").uppercased()
+        let host = model.url?.host ?? ""
+        let path = model.url?.path ?? ""
+        return "\(method) \(host)\(path)"
+    }
+
+    private func breakpointRibbonState(for endpointKey: String) -> BreakpointRibbonState {
+        let state = NetworkBreakpointListState.shared
+        guard state.quickBreakpointKeys.contains(endpointKey) else {
+            return .none
+        }
+        return state.isGlobalEnabled ? .active : .muted
     }
     
     private func updateSearchPlaceholder() {
@@ -549,7 +625,8 @@ final class NetworkViewController: BaseController, MainFeatureType {
             let isInjectionActive = injectionManager.getDelayConfig().isEnabled || 
                                     injectionManager.getFailureConfig().isEnabled ||
                                     injectionManager.getRewriteConfig().isEnabled
-            injectionButton.tintColor = isInjectionActive ? .systemOrange : .systemGray
+            let isBreakpointActive = NetworkBreakpointListState.shared.isGlobalEnabled
+            injectionButton.tintColor = (isInjectionActive || isBreakpointActive) ? .systemOrange : .systemGray
             injectionButton.accessibilityLabel = "Network injection settings"
             rightBarButtons.append(injectionButton)
             
@@ -781,15 +858,26 @@ extension NetworkViewController: UITableViewDelegate, UITableViewDataSource {
             equalTo: segmentedControl.bottomAnchor,
             constant: 8
         )
+        let bottomToSafeArea = tableView.bottomAnchor.constraint(
+            equalTo: view.safeAreaLayoutGuide.bottomAnchor
+        )
+        let bottomToDockedBar = tableView.bottomAnchor.constraint(
+            equalTo: dockedDebugBarView.topAnchor
+        )
+
         tableTopToStatsConstraint = statsConstraint
         tableTopToSegmentConstraint = segmentedConstraint
+        tableBottomToSafeAreaConstraint = bottomToSafeArea
+        tableBottomToDockedBarConstraint = bottomToDockedBar
+
         segmentedConstraint.isActive = false
+        bottomToDockedBar.isActive = false
 
         NSLayoutConstraint.activate([
             statsConstraint,
             tableView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
-            tableView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
+            bottomToSafeArea
         ])
     }
 
@@ -863,7 +951,26 @@ extension NetworkViewController: UITableViewDelegate, UITableViewDataSource {
                 withIdentifier: "NetworkCell",
                 for: indexPath
             ) as! NetworkTableViewCell
-            cell.setup(viewModel.models[indexPath.row])
+            let model = viewModel.models[indexPath.row]
+            cell.setup(model)
+            let breakpointState = NetworkBreakpointListState.shared
+            if currentMode == .http, breakpointState.isGlobalEnabled {
+                let endpointKey = endpointBreakpointKey(for: model)
+                cell.configureBreakpoint(
+                    visible: true,
+                    state: breakpointRibbonState(for: endpointKey),
+                    pausedPhase: pausedPhasesByEndpointKey[endpointKey]
+                ) { [weak self] in
+                    if breakpointState.quickBreakpointKeys.contains(endpointKey) {
+                        breakpointState.quickBreakpointKeys.remove(endpointKey)
+                    } else {
+                        breakpointState.quickBreakpointKeys.insert(endpointKey)
+                    }
+                    self?.tableView.reloadData()
+                }
+            } else {
+                cell.configureBreakpoint(visible: false, state: .none)
+            }
             return cell
             
         case .websocket:
