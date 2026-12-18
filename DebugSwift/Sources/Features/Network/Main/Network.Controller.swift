@@ -53,7 +53,7 @@ final class NetworkViewController: BaseController, MainFeatureType {
         return searchController
     }()
 
-    private let httpActionsStackView: UIStackView = {
+    private let httpHeaderStackView: UIStackView = {
         let stack = UIStackView()
         stack.axis = .horizontal
         stack.alignment = .center
@@ -80,6 +80,7 @@ final class NetworkViewController: BaseController, MainFeatureType {
         button.tintColor = .systemBlue
         button.backgroundColor = DebugSwiftTheme.Colors.interactiveSurface
         button.layer.cornerRadius = DebugSwiftTheme.Radius.medium
+        button.layer.cornerCurve = .continuous
         button.accessibilityLabel = "Filter network requests"
         button.accessibilityHint = "Opens request filtering options"
         button.accessibilityIdentifier = "DebugSwift.networkFilter"
@@ -107,10 +108,9 @@ final class NetworkViewController: BaseController, MainFeatureType {
     override func viewDidLoad() {
         super.viewDidLoad()
         setupSegmentedControl()
-        setupHTTPStatsView()
+        setupHTTPHeaderBar()
         setupTableView()
         setupSearchBar()
-        setupHTTPActionButtons()
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -204,16 +204,6 @@ final class NetworkViewController: BaseController, MainFeatureType {
         }
     }
     
-    private func setupHTTPStatsView() {
-        view.addSubview(statsHeaderView)
-        
-        NSLayoutConstraint.activate([
-            statsHeaderView.topAnchor.constraint(equalTo: segmentedControl.bottomAnchor, constant: 8),
-            statsHeaderView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-            statsHeaderView.heightAnchor.constraint(greaterThanOrEqualToConstant: 58)
-        ])
-    }
-    
     private func updateHTTPStatistics() {
         // Skip statistics update if not visible or not needed
         guard currentMode == .http || currentMode == .webview else { return }
@@ -284,12 +274,20 @@ final class NetworkViewController: BaseController, MainFeatureType {
         statsUpdateTimer = nil
     }
     
-    // MARK: - HTTP Action Buttons
+    // MARK: - HTTP Header Bar
 
-    private func setupHTTPActionButtons() {
-        view.addSubview(httpActionsStackView)
-        httpActionsStackView.addArrangedSubview(breakpointToggleButton)
-        httpActionsStackView.addArrangedSubview(filterButton)
+    private func setupHTTPHeaderBar() {
+        view.addSubview(httpHeaderStackView)
+        httpHeaderStackView.addArrangedSubview(breakpointToggleButton)
+        httpHeaderStackView.addArrangedSubview(statsHeaderView)
+        httpHeaderStackView.addArrangedSubview(filterButton)
+
+        breakpointToggleButton.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        breakpointToggleButton.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        filterButton.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        filterButton.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        statsHeaderView.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        statsHeaderView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         breakpointToggleButton.addTarget(self, action: #selector(toggleNetworkBreakpoints), for: .touchUpInside)
         filterButton.addTarget(self, action: #selector(showFilterOptions), for: .touchUpInside)
@@ -309,20 +307,26 @@ final class NetworkViewController: BaseController, MainFeatureType {
             breakpointToggleButton.accessibilityHint = "Toggles network breakpoints on or off"
         }
 
-        // Priority 999 avoids UISV-hiding constraint conflicts when a button is hidden in WebView mode.
-        let breakpointWidth = breakpointToggleButton.widthAnchor.constraint(equalToConstant: 44)
+        // Priority 999 avoids UISV-hiding constraint conflicts when a button is hidden in WebView mode or when beta is off.
+        let buttonSize: CGFloat = 44
+        let breakpointWidth = breakpointToggleButton.widthAnchor.constraint(equalToConstant: buttonSize)
         breakpointWidth.priority = UILayoutPriority(999)
-        let filterWidth = filterButton.widthAnchor.constraint(equalToConstant: 44)
+        let breakpointHeight = breakpointToggleButton.heightAnchor.constraint(equalToConstant: buttonSize)
+        breakpointHeight.priority = UILayoutPriority(999)
+        let filterWidth = filterButton.widthAnchor.constraint(equalToConstant: buttonSize)
         filterWidth.priority = UILayoutPriority(999)
+        let filterHeight = filterButton.heightAnchor.constraint(equalToConstant: buttonSize)
+        filterHeight.priority = UILayoutPriority(999)
 
         NSLayoutConstraint.activate([
-            statsHeaderView.trailingAnchor.constraint(equalTo: httpActionsStackView.leadingAnchor, constant: -8),
-            httpActionsStackView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-            httpActionsStackView.centerYAnchor.constraint(equalTo: statsHeaderView.centerYAnchor),
+            httpHeaderStackView.topAnchor.constraint(equalTo: segmentedControl.bottomAnchor, constant: 8),
+            httpHeaderStackView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+            httpHeaderStackView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            statsHeaderView.heightAnchor.constraint(greaterThanOrEqualToConstant: 58),
             breakpointWidth,
-            breakpointToggleButton.heightAnchor.constraint(equalToConstant: 44),
+            breakpointHeight,
             filterWidth,
-            filterButton.heightAnchor.constraint(equalToConstant: 44)
+            filterHeight
         ])
 
         updateBreakpointToggleAppearance()
@@ -445,10 +449,8 @@ final class NetworkViewController: BaseController, MainFeatureType {
     private func updateVisibilityForMode() {
         let showsHTTPControls = currentMode != .websocket
         let showsBreakpoints = currentMode == .http && NetworkBreakpointListState.shared.isBetaEnabled
-        statsHeaderView.isHidden = !showsHTTPControls
-        httpActionsStackView.isHidden = !showsHTTPControls
+        httpHeaderStackView.isHidden = !showsHTTPControls
         breakpointToggleButton.isHidden = !showsBreakpoints
-        filterButton.isHidden = !showsHTTPControls
 
         tableTopToStatsConstraint?.isActive = showsHTTPControls
         tableTopToSegmentConstraint?.isActive = !showsHTTPControls
@@ -881,7 +883,7 @@ extension NetworkViewController: UITableViewDelegate, UITableViewDataSource {
 
         // Configure constraints for the tableView - account for segmented control and stats
         let statsConstraint = tableView.topAnchor.constraint(
-            equalTo: statsHeaderView.bottomAnchor,
+            equalTo: httpHeaderStackView.bottomAnchor,
             constant: 8
         )
         let segmentedConstraint = tableView.topAnchor.constraint(
