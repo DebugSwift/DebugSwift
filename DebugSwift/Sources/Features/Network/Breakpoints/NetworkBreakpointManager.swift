@@ -146,10 +146,9 @@ final class NetworkBreakpointManager: @unchecked Sendable {
         let trimmedPattern = fallbackPattern.trimmingCharacters(in: .whitespacesAndNewlines)
         updateRulesLocked { rules in
             if let exactIndex = rules.firstIndex(where: {
-                $0.urlPattern == fallbackPattern
+                $0.urlPattern.caseInsensitiveCompare(trimmedPattern) == .orderedSame
                     && $0.httpMethod == method
                     && !$0.urlPattern.contains("*")
-                    && !$0.urlPattern.contains("?")
             }) {
                 rules.remove(at: exactIndex)
             } else if let activeBroadIndex = rules.firstIndex(where: {
@@ -198,17 +197,17 @@ final class NetworkBreakpointManager: @unchecked Sendable {
         if let ruleMethod = rule.httpMethod, ruleMethod != method {
             return false
         }
-        if let fallbackPattern, rule.urlPattern == fallbackPattern {
-            return true
+        if let url {
+            return urlMatches(url, pattern: rule.urlPattern)
         }
-        guard let url else { return false }
-        let strategy: URLPatternMatchStrategy = rule.urlPattern.contains("://") ? .full : .contains
-        let queryStrategy: URLQueryPatternMatchStrategy = rule.urlPattern.contains("?") ? .subset : .ignore
-        return url.matches(
-            wildcardPattern: rule.urlPattern,
-            strategy: strategy,
-            queryStrategy: queryStrategy
-        )
+        if let fallbackPattern, !fallbackPattern.isEmpty {
+            return rule.urlPattern.caseInsensitiveCompare(fallbackPattern) == .orderedSame
+        }
+        return false
+    }
+
+    static func urlMatches(_ url: URL, pattern: String) -> Bool {
+        url.matchesStrictURLRule(pattern)
     }
 
     // MARK: - Matching
@@ -220,19 +219,14 @@ final class NetworkBreakpointManager: @unchecked Sendable {
         }
         guard let snapshotRules, let url = request.url else { return nil }
 
+        let lowercasedURL = url.absoluteString.lowercased()
         let method = request.httpMethod?.uppercased()
         return snapshotRules.first { rule in
             guard rule.isEnabled else { return false }
             if let ruleMethod = rule.httpMethod, ruleMethod.rawValue != method {
                 return false
             }
-            let strategy: URLPatternMatchStrategy = rule.urlPattern.contains("://") ? .full : .contains
-            let queryStrategy: URLQueryPatternMatchStrategy = rule.urlPattern.contains("?") ? .subset : .ignore
-            return url.matches(
-                wildcardPattern: rule.urlPattern,
-                strategy: strategy,
-                queryStrategy: queryStrategy
-            )
+            return url.matchesStrictURLRule(rule.urlPattern, lowercasedURL: lowercasedURL)
         }
     }
 

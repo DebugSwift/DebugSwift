@@ -204,7 +204,7 @@ final class NetworkBreakpointRuleEditViewController: BaseTableController {
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         switch Section(rawValue: section) {
-        case .target: return "Supports wildcards * (any sequence) and ? (single character)."
+        case .target: return "Matches full URL exactly by default (same as Response Modifier). Use * or ? for wildcards."
         case .phases: return "Select at least one phase to pause traffic."
         default: return nil
         }
