@@ -67,7 +67,7 @@ final class FeatureHandlingBetaTests: XCTestCase {
         let url = try XCTUnwrap(URL(string: "https://api.example.com/users"))
         let request = URLRequest(url: url)
         NetworkBreakpointManager.shared.setRules([
-            NetworkBreakpointRule(urlPattern: "api.example.com/users")
+            NetworkBreakpointRule(urlPattern: "https://api.example.com/users")
         ])
 
         NetworkBreakpointListState.shared.isGlobalEnabled = true
@@ -85,7 +85,7 @@ final class FeatureHandlingBetaTests: XCTestCase {
         let url = try XCTUnwrap(URL(string: "https://api.example.com/users"))
         let request = URLRequest(url: url)
         NetworkBreakpointManager.shared.setRules([
-            NetworkBreakpointRule(urlPattern: "api.example.com/users")
+            NetworkBreakpointRule(urlPattern: "https://api.example.com/users")
         ])
 
         FeatureHandling.enabledBetaFeatures = [.networkBreakpoints]

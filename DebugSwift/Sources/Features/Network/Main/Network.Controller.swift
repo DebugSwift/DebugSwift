@@ -460,9 +460,7 @@ final class NetworkViewController: BaseController, MainFeatureType {
     }
 
     private func endpointBreakpointPattern(for model: HttpModel) -> String {
-        let host = model.url?.host ?? ""
-        let path = model.url?.path ?? ""
-        return "\(host)\(path)"
+        model.url?.absoluteString.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     }
 
     private func endpointBreakpointMethod(for model: HttpModel) -> HTTPMethod? {
