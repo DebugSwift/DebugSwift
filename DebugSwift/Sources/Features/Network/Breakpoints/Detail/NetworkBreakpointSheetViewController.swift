@@ -8,70 +8,22 @@
 import UIKit
 
 final class NetworkBreakpointSheetViewController: UITableViewController {
-    struct HeaderItem: Equatable, Sendable {
-        var key: String
-        var value: String
-    }
-
-    struct Snapshot: Equatable, Sendable {
-        var phase: BreakpointPhase
-        var method: String
-        var endpoint: String
-        var statusCode: Int?
-        var headers: [HeaderItem]
-        var body: String
-        var rawBodyData: Data?
-        var isBinaryBody: Bool
-        var isBodyModified: Bool
-        var remainingSeconds: Int
-
-        init(
-            phase: BreakpointPhase,
-            method: String,
-            endpoint: String,
-            statusCode: Int?,
-            headers: [HeaderItem],
-            body: String,
-            rawBodyData: Data? = nil,
-            isBinaryBody: Bool = false,
-            isBodyModified: Bool = false,
-            remainingSeconds: Int
-        ) {
-            self.phase = phase
-            self.method = method
-            self.endpoint = endpoint
-            self.statusCode = statusCode
-            self.headers = headers
-            self.body = body
-            self.rawBodyData = rawBodyData
-            self.isBinaryBody = isBinaryBody
-            self.isBodyModified = isBodyModified
-            self.remainingSeconds = remainingSeconds
-        }
-
-        func hasEdits(comparedTo original: Snapshot) -> Bool {
-            statusCode != original.statusCode
-                || headers != original.headers
-                || isBodyModified
-        }
-    }
-
     private enum Section: Int {
         case overview
         case headers
         case body
     }
 
-    var onExecute: ((Snapshot) -> Void)?
+    var onExecute: ((NetworkBreakpointSnapshot) -> Void)?
     var onCancel: (() -> Void)?
     var onAbort: (() -> Void)?
     var onMinimize: (() -> Void)?
 
-    private var originalSnapshot: Snapshot
-    private var snapshot: Snapshot
+    private var originalSnapshot: NetworkBreakpointSnapshot
+    private var snapshot: NetworkBreakpointSnapshot
     private var isModified = false
 
-    var currentSnapshot: Snapshot { snapshot }
+    var currentSnapshot: NetworkBreakpointSnapshot { snapshot }
 
     private let statusCodeField = UITextField()
     private let bodyTextView = UITextView()
@@ -82,7 +34,7 @@ final class NetworkBreakpointSheetViewController: UITableViewController {
         for: .monospacedSystemFont(ofSize: 13, weight: .regular)
     )
 
-    init(snapshot: Snapshot, originalSnapshot: Snapshot? = nil) {
+    init(snapshot: NetworkBreakpointSnapshot, originalSnapshot: NetworkBreakpointSnapshot? = nil) {
         let baseline = originalSnapshot ?? snapshot
         self.originalSnapshot = baseline
         self.snapshot = snapshot
@@ -96,8 +48,8 @@ final class NetworkBreakpointSheetViewController: UITableViewController {
     }
 
     static func makePresentedNavigationController(
-        snapshot: Snapshot,
-        originalSnapshot: Snapshot? = nil,
+        snapshot: NetworkBreakpointSnapshot,
+        originalSnapshot: NetworkBreakpointSnapshot? = nil,
         configure: (NetworkBreakpointSheetViewController) -> Void = { _ in }
     ) -> UINavigationController {
         let controller = NetworkBreakpointSheetViewController(
@@ -134,7 +86,7 @@ final class NetworkBreakpointSheetViewController: UITableViewController {
         jsonStatusWorkItem = nil
     }
 
-    func applySnapshot(_ newSnapshot: Snapshot, originalSnapshot: Snapshot? = nil) {
+    func applySnapshot(_ newSnapshot: NetworkBreakpointSnapshot, originalSnapshot: NetworkBreakpointSnapshot? = nil) {
         let baseline = originalSnapshot ?? newSnapshot
         self.originalSnapshot = baseline
         self.snapshot = newSnapshot
@@ -288,7 +240,7 @@ final class NetworkBreakpointSheetViewController: UITableViewController {
         }
     }
 
-    private func jsonStatusDescription(for current: Snapshot) -> String {
+    private func jsonStatusDescription(for current: NetworkBreakpointSnapshot) -> String {
         if current.isBinaryBody {
             return "Binary payload (read-only — raw bytes preserved on Execute)"
         }
@@ -552,7 +504,7 @@ final class NetworkBreakpointSheetViewController: UITableViewController {
                     isKeyEditable: true
                 ) { [weak self] key, value in
                     guard let self, !key.isEmpty else { return }
-                    self.snapshot.headers.append(HeaderItem(key: key, value: value))
+                    self.snapshot.headers.append(NetworkBreakpointHeaderItem(key: key, value: value))
                     self.reloadAfterHeaderChange()
                 }
                 navigationController?.pushViewController(editor, animated: true)
@@ -566,7 +518,7 @@ final class NetworkBreakpointSheetViewController: UITableViewController {
                     isKeyEditable: true
                 ) { [weak self] key, value in
                     guard let self, !key.isEmpty, indexPath.row < self.snapshot.headers.count else { return }
-                    self.snapshot.headers[indexPath.row] = HeaderItem(key: key, value: value)
+                    self.snapshot.headers[indexPath.row] = NetworkBreakpointHeaderItem(key: key, value: value)
                     self.reloadAfterHeaderChange()
                 }
                 navigationController?.pushViewController(editor, animated: true)
@@ -611,97 +563,5 @@ extension NetworkBreakpointSheetViewController: UITextViewDelegate, UIAdaptivePr
 
     func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
         onMinimize?()
-    }
-}
-
-// MARK: - Push-Based Field Editor
-
-private final class BreakpointFieldEditViewController: UITableViewController {
-    private let keyField = UITextField()
-    private let valueTextView = UITextView()
-    private let isKeyEditable: Bool
-    private let onSave: (String, String) -> Void
-
-    init(
-        title: String,
-        key: String,
-        value: String,
-        isKeyEditable: Bool,
-        keyboardType: UIKeyboardType = .default,
-        onSave: @escaping (String, String) -> Void
-    ) {
-        self.isKeyEditable = isKeyEditable
-        self.onSave = onSave
-        super.init(style: .insetGrouped)
-        self.title = title
-        keyField.text = key
-        valueTextView.text = value
-        valueTextView.keyboardType = keyboardType
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        view.backgroundColor = .systemGroupedBackground
-        tableView.backgroundColor = .systemGroupedBackground
-
-        navigationItem.rightBarButtonItem = UIBarButtonItem(
-            title: "Apply",
-            style: .done,
-            target: self,
-            action: #selector(applyTapped)
-        )
-
-        keyField.placeholder = "Key"
-        keyField.textColor = .label
-        keyField.isEnabled = isKeyEditable
-        keyField.autocapitalizationType = .none
-        keyField.autocorrectionType = .no
-
-        valueTextView.backgroundColor = .clear
-        valueTextView.textColor = .label
-        valueTextView.font = UIFontMetrics(forTextStyle: .body).scaledFont(
-            for: .monospacedSystemFont(ofSize: 14, weight: .regular)
-        )
-        valueTextView.adjustsFontForContentSizeCategory = true
-        valueTextView.autocapitalizationType = .none
-        valueTextView.autocorrectionType = .no
-    }
-
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
-        navigationController?.setToolbarHidden(true, animated: animated)
-    }
-
-    @objc private func applyTapped() {
-        let key = keyField.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        onSave(key, valueTextView.text ?? "")
-        navigationController?.popViewController(animated: true)
-    }
-
-    override func numberOfSections(in tableView: UITableView) -> Int { 2 }
-    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { 1 }
-    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        section == 0 ? "Key" : "Value"
-    }
-
-    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
-        cell.selectionStyle = .none
-        let target: UIView = indexPath.section == 0 ? keyField : valueTextView
-        target.translatesAutoresizingMaskIntoConstraints = false
-        cell.contentView.addSubview(target)
-        NSLayoutConstraint.activate([
-            target.topAnchor.constraint(equalTo: cell.contentView.topAnchor, constant: 10),
-            target.bottomAnchor.constraint(equalTo: cell.contentView.bottomAnchor, constant: -10),
-            target.leadingAnchor.constraint(equalTo: cell.contentView.leadingAnchor, constant: 16),
-            target.trailingAnchor.constraint(equalTo: cell.contentView.trailingAnchor, constant: -16),
-            target.heightAnchor.constraint(greaterThanOrEqualToConstant: indexPath.section == 0 ? 28 : 110)
-        ])
-        return cell
     }
 }

@@ -28,21 +28,21 @@ final class NetworkBreakpointManager: @unchecked Sendable {
     }
 
     private enum SessionOutcome: Sendable {
-        case execute(NetworkBreakpointSheetViewController.Snapshot)
+        case execute(NetworkBreakpointSnapshot)
         case cancel
         case abort
     }
 
     private struct QueuedSession {
         let id: UUID
-        let snapshot: NetworkBreakpointSheetViewController.Snapshot
+        let snapshot: NetworkBreakpointSnapshot
         let continuation: CheckedContinuation<SessionOutcome, Never>
     }
 
     private struct ActiveSession {
         let id: UUID
-        let originalSnapshot: NetworkBreakpointSheetViewController.Snapshot
-        var latestSnapshot: NetworkBreakpointSheetViewController.Snapshot
+        let originalSnapshot: NetworkBreakpointSnapshot
+        var latestSnapshot: NetworkBreakpointSnapshot
         let deadlineUptime: TimeInterval
         var remainingSeconds: Int
         let continuation: CheckedContinuation<SessionOutcome, Never>
@@ -89,9 +89,7 @@ final class NetworkBreakpointManager: @unchecked Sendable {
     func upsertRule(_ rule: NetworkBreakpointRule) {
         updateRulesLocked { rules in
             if let index = rules.firstIndex(where: { $0.id == rule.id }) {
-                var merged = rule
-                merged.hitCount = rules[index].hitCount
-                rules[index] = merged
+                rules[index] = rule
             } else {
                 rules.insert(rule, at: 0)
             }
@@ -198,12 +196,11 @@ final class NetworkBreakpointManager: @unchecked Sendable {
     // MARK: - Async Interception (FIFO + 60s Auto-Cancel)
 
     func interceptRequest(
-        _ request: URLRequest,
-        rule: NetworkBreakpointRule
+        _ request: URLRequest
     ) async -> RequestDecision {
         let headers = (request.allHTTPHeaderFields ?? [:])
             .sorted { $0.key.lowercased() < $1.key.lowercased() }
-            .map { NetworkBreakpointSheetViewController.HeaderItem(key: $0.key, value: $0.value) }
+            .map { NetworkBreakpointHeaderItem(key: $0.key, value: $0.value) }
         let rawBodyData = request.httpBody ?? request.httpBodyStream?.toData()
 
         let snapshot = makeSnapshot(
@@ -214,7 +211,7 @@ final class NetworkBreakpointManager: @unchecked Sendable {
             rawBodyData: rawBodyData
         )
 
-        let result = await runPausedSession(snapshot: snapshot, ruleID: rule.id)
+        let result = await runPausedSession(snapshot: snapshot)
         switch result {
         case .execute(let edited):
             let updatedHeaders = Self.deduplicatedHeaders(from: edited.headers)
@@ -235,11 +232,10 @@ final class NetworkBreakpointManager: @unchecked Sendable {
     func interceptResponse(
         request: URLRequest,
         response: HTTPURLResponse,
-        data: Data,
-        rule: NetworkBreakpointRule
+        data: Data
     ) async -> ResponseDecision {
         let headers = response.allHeaderFields
-            .compactMap { key, value -> NetworkBreakpointSheetViewController.HeaderItem? in
+            .compactMap { key, value -> NetworkBreakpointHeaderItem? in
                 guard let keyStr = key as? String else { return nil }
                 return .init(key: keyStr, value: "\(value)")
             }
@@ -253,7 +249,7 @@ final class NetworkBreakpointManager: @unchecked Sendable {
             rawBodyData: data
         )
 
-        let result = await runPausedSession(snapshot: snapshot, ruleID: rule.id)
+        let result = await runPausedSession(snapshot: snapshot)
         switch result {
         case .execute(let edited):
             let updatedHeaders = Self.deduplicatedHeaders(from: edited.headers)
@@ -278,11 +274,8 @@ final class NetworkBreakpointManager: @unchecked Sendable {
     // MARK: - Internal @MainActor FIFO Coordinator
 
     private func runPausedSession(
-        snapshot: NetworkBreakpointSheetViewController.Snapshot,
-        ruleID: UUID
+        snapshot: NetworkBreakpointSnapshot
     ) async -> SessionOutcome {
-        incrementHitCount(for: ruleID)
-
         let sessionID = UUID()
         let cancellationBox = BreakpointSessionCancellationBox()
 
@@ -301,7 +294,7 @@ final class NetworkBreakpointManager: @unchecked Sendable {
     @MainActor
     private func enqueueSession(
         id: UUID,
-        snapshot: NetworkBreakpointSheetViewController.Snapshot,
+        snapshot: NetworkBreakpointSnapshot,
         cancellationBox: BreakpointSessionCancellationBox
     ) async -> SessionOutcome {
         await withCheckedContinuation { continuation in
@@ -371,23 +364,66 @@ final class NetworkBreakpointManager: @unchecked Sendable {
             snapshot: snapshotToPresent,
             originalSnapshot: session.originalSnapshot
         ) { [weak self] vc in
-            self?.activeSheetVC = vc
-            vc.onExecute = { [weak self] edited in
-                self?.finishActiveSession(id: sessionID, outcome: .execute(edited))
-            }
-            vc.onCancel = { [weak self] in
-                self?.finishActiveSession(id: sessionID, outcome: .cancel)
-            }
-            vc.onAbort = { [weak self] in
-                self?.finishActiveSession(id: sessionID, outcome: .abort)
-            }
-            vc.onMinimize = { [weak self, weak vc] in
-                self?.minimizeActiveSheet(vc, for: sessionID)
-            }
+            self?.bindSheet(vc, for: sessionID)
         }
 
         activeSheetNav = nav
         presentSheetWhenReady(nav, for: sessionID)
+    }
+
+    @MainActor
+    private func bindSheet(_ vc: NetworkBreakpointSheetViewController, for sessionID: UUID) {
+        activeSheetVC = vc
+        vc.onExecute = { [weak self] edited in
+            self?.finishActiveSession(id: sessionID, outcome: .execute(edited))
+        }
+        vc.onCancel = { [weak self] in
+            self?.finishActiveSession(id: sessionID, outcome: .cancel)
+        }
+        vc.onAbort = { [weak self] in
+            self?.finishActiveSession(id: sessionID, outcome: .abort)
+        }
+        vc.onMinimize = { [weak self, weak vc] in
+            self?.minimizeActiveSheet(vc, for: sessionID)
+        }
+    }
+
+    @MainActor
+    private func detachSheet(_ vc: NetworkBreakpointSheetViewController?) {
+        vc?.onExecute = nil
+        vc?.onCancel = nil
+        vc?.onAbort = nil
+        vc?.onMinimize = nil
+        vc?.toolbarItems = nil
+    }
+
+    @MainActor
+    private func showMiniBarForActiveSession(id sessionID: UUID) {
+        guard var session = activeSession, session.id == sessionID else { return }
+        session.latestSnapshot.remainingSeconds = session.remainingSeconds
+        activeSession = session
+        let isModified = session.latestSnapshot.hasEdits(comparedTo: session.originalSnapshot)
+
+        NetworkBreakpointMiniBarView.show(
+            snapshot: session.latestSnapshot,
+            isModified: isModified,
+            totalSeconds: Self.timeoutSeconds,
+            onExpand: { [weak self] in
+                self?.showSheetForActiveSession(id: sessionID)
+            },
+            onExecute: { [weak self] in
+                guard let self,
+                      let current = self.activeSession,
+                      current.id == sessionID else { return }
+                self.finishActiveSession(id: sessionID, outcome: .execute(current.latestSnapshot))
+            },
+            onCancel: { [weak self] in
+                self?.finishActiveSession(id: sessionID, outcome: .cancel)
+            },
+            onAbort: { [weak self] in
+                self?.finishActiveSession(id: sessionID, outcome: .abort)
+            }
+        )
     }
 
     @MainActor
@@ -429,42 +465,10 @@ final class NetworkBreakpointManager: @unchecked Sendable {
             activeSession?.latestSnapshot = current
         }
 
-        vc?.onExecute = nil
-        vc?.onCancel = nil
-        vc?.onAbort = nil
-        vc?.onMinimize = nil
-        vc?.toolbarItems = nil
+        detachSheet(vc)
 
         let navToDismiss = activeSheetNav
         activeSheetVC = nil
-
-        let presentMiniBar: @MainActor () -> Void = { [weak self] in
-            guard let self, var session = self.activeSession, session.id == sessionID else { return }
-            session.latestSnapshot.remainingSeconds = session.remainingSeconds
-            self.activeSession = session
-            let isModified = session.latestSnapshot.hasEdits(comparedTo: session.originalSnapshot)
-
-            NetworkBreakpointMiniBarView.show(
-                snapshot: session.latestSnapshot,
-                isModified: isModified,
-                totalSeconds: Self.timeoutSeconds,
-                onExpand: { [weak self] in
-                    self?.showSheetForActiveSession(id: sessionID)
-                },
-                onExecute: { [weak self] in
-                    guard let self,
-                          let current = self.activeSession,
-                          current.id == sessionID else { return }
-                    self.finishActiveSession(id: sessionID, outcome: .execute(current.latestSnapshot))
-                },
-                onCancel: { [weak self] in
-                    self?.finishActiveSession(id: sessionID, outcome: .cancel)
-                },
-                onAbort: { [weak self] in
-                    self?.finishActiveSession(id: sessionID, outcome: .abort)
-                }
-            )
-        }
 
         if let navToDismiss, navToDismiss.presentingViewController != nil {
             dismissNavigationController(navToDismiss) { [weak self] in
@@ -472,12 +476,12 @@ final class NetworkBreakpointManager: @unchecked Sendable {
                     if self?.activeSheetNav === navToDismiss {
                         self?.activeSheetNav = nil
                     }
-                    presentMiniBar()
+                    self?.showMiniBarForActiveSession(id: sessionID)
                 }
             }
         } else {
             activeSheetNav = nil
-            presentMiniBar()
+            showMiniBarForActiveSession(id: sessionID)
         }
     }
 
@@ -532,13 +536,7 @@ final class NetworkBreakpointManager: @unchecked Sendable {
         countdownTimer = nil
         NetworkBreakpointMiniBarView.hide()
 
-        if let vc = activeSheetVC {
-            vc.onExecute = nil
-            vc.onCancel = nil
-            vc.onAbort = nil
-            vc.onMinimize = nil
-            vc.toolbarItems = nil
-        }
+        detachSheet(activeSheetVC)
 
         let nav = activeSheetNav
         activeSheetNav = nil
@@ -591,21 +589,13 @@ final class NetworkBreakpointManager: @unchecked Sendable {
 
     // MARK: - Helpers
 
-    private func incrementHitCount(for ruleID: UUID) {
-        stateQueue.async(flags: .barrier) { [weak self] in
-            guard let self,
-                  let index = self._rules.firstIndex(where: { $0.id == ruleID }) else { return }
-            self._rules[index].hitCount += 1
-        }
-    }
-
     private func makeSnapshot(
         phase: BreakpointPhase,
         request: URLRequest,
         statusCode: Int?,
-        headers: [NetworkBreakpointSheetViewController.HeaderItem],
+        headers: [NetworkBreakpointHeaderItem],
         rawBodyData: Data?
-    ) -> NetworkBreakpointSheetViewController.Snapshot {
+    ) -> NetworkBreakpointSnapshot {
         let host = request.url?.host ?? ""
         let path = request.url?.path ?? ""
         let query = request.url?.query.map { "?\($0)" } ?? ""
@@ -627,7 +617,7 @@ final class NetworkBreakpointManager: @unchecked Sendable {
     }
 
     private static func deduplicatedHeaders(
-        from items: [NetworkBreakpointSheetViewController.HeaderItem]
+        from items: [NetworkBreakpointHeaderItem]
     ) -> [String: String] {
         var canonicalKeyByLowercased: [String: String] = [:]
         var result: [String: String] = [:]
