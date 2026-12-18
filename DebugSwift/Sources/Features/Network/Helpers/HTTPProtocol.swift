@@ -157,18 +157,18 @@ public final class CustomHTTPProtocol: URLProtocol, @unchecked Sendable {
 
         Debug.print(request.requestId)
 
-        var outgoingRequest = (newRequest.copy() as? URLRequest) ?? (newRequest as URLRequest)
-        effectiveRequest = outgoingRequest
-        loaderRunLoop = CFRunLoopGetCurrent()
-        if let mode = RunLoop.current.currentMode, mode != .default {
-            loaderRunLoopModes = [mode.rawValue, RunLoop.Mode.default.rawValue]
-        } else {
-            loaderRunLoopModes = [RunLoop.Mode.default.rawValue]
-        }
-        threadOperator = ThreadOperator()
-
-        matchedBreakpointRule = NetworkBreakpointManager.shared.matchingRule(for: outgoingRequest)
+        matchedBreakpointRule = NetworkBreakpointManager.shared.matchingRule(for: request)
         if let breakpointRule = matchedBreakpointRule {
+            var outgoingRequest = (newRequest.copy() as? URLRequest) ?? (newRequest as URLRequest)
+            effectiveRequest = outgoingRequest
+            loaderRunLoop = CFRunLoopGetCurrent()
+            if let mode = RunLoop.current.currentMode, mode != .default {
+                loaderRunLoopModes = [mode.rawValue, RunLoop.Mode.default.rawValue]
+            } else {
+                loaderRunLoopModes = [RunLoop.Mode.default.rawValue]
+            }
+            threadOperator = ThreadOperator()
+
             if breakpointRule.breakOnRequest {
                 if newRequest.httpBody == nil, let stream = newRequest.httpBodyStream {
                     let streamData = stream.toData()
@@ -211,32 +211,36 @@ public final class CustomHTTPProtocol: URLProtocol, @unchecked Sendable {
                 }
                 return
             }
-        } else {
-            // Apply delay injection first (synchronous)
-            NetworkInjectionManager.shared.applyDelayIfNeeded(for: request)
-            
-            // Check for failure injection
-            let (shouldInject, injectedError, statusCode) = NetworkInjectionManager.shared.shouldInjectFailure(for: request)
-            
-            if shouldInject {
-                // Inject HTTP error with status code if specified
-                if let statusCode = statusCode {
-                    injectHTTPError(statusCode: statusCode, for: request)
-                } else if let error = injectedError {
-                    // Inject network error
-                    injectNetworkError(error)
-                }
-                return
-            }
-            
-            matchedRewriteRule = resolveRewriteRule(for: request)
-            if let matchedRewriteRule, NetworkInjectionManager.shared.isRewriteShortCircuitEnabled() {
-                injectRewrittenResponse(using: matchedRewriteRule, for: request)
-                return
-            }
+
+            beginNetworkTask(with: outgoingRequest)
+            return
         }
 
-        beginNetworkTask(with: outgoingRequest)
+        // Apply delay injection first (synchronous)
+        NetworkInjectionManager.shared.applyDelayIfNeeded(for: request)
+        
+        // Check for failure injection
+        let (shouldInject, injectedError, statusCode) = NetworkInjectionManager.shared.shouldInjectFailure(for: request)
+        
+        if shouldInject {
+            // Inject HTTP error with status code if specified
+            if let statusCode = statusCode {
+                injectHTTPError(statusCode: statusCode, for: request)
+            } else if let error = injectedError {
+                // Inject network error
+                injectNetworkError(error)
+            }
+            return
+        }
+        
+        matchedRewriteRule = resolveRewriteRule(for: request)
+        if let matchedRewriteRule, NetworkInjectionManager.shared.isRewriteShortCircuitEnabled() {
+            injectRewrittenResponse(using: matchedRewriteRule, for: request)
+            return
+        }
+
+        threadOperator = ThreadOperator()
+        beginNetworkTask(with: newRequest as URLRequest)
     }
 
     private func beginNetworkTask(with outgoingRequest: URLRequest) {

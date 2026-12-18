@@ -131,8 +131,12 @@ final class NetworkTableViewCell: UITableViewCell {
     override func prepareForReuse() {
         super.prepareForReuse()
         breakpointGutterView.reset()
-        breakpointGutterView.isHidden = true
-        gutterWidthConstraint?.constant = 0
+        if !breakpointGutterView.isHidden {
+            breakpointGutterView.isHidden = true
+        }
+        if gutterWidthConstraint?.constant != 0 {
+            gutterWidthConstraint?.constant = 0
+        }
     }
 
     required init?(coder: NSCoder) {
@@ -174,9 +178,18 @@ final class NetworkTableViewCell: UITableViewCell {
         state: BreakpointRibbonState,
         onToggle: (() -> Void)? = nil
     ) {
-        breakpointGutterView.isHidden = !visible
-        gutterWidthConstraint?.constant = visible ? NetworkBreakpointGutterView.expandedWidth : 0
-        breakpointGutterView.configure(state: state, onToggle: onToggle)
+        let targetWidth: CGFloat = visible ? NetworkBreakpointGutterView.expandedWidth : 0
+        if breakpointGutterView.isHidden == visible {
+            breakpointGutterView.isHidden = !visible
+        }
+        if gutterWidthConstraint?.constant != targetWidth {
+            gutterWidthConstraint?.constant = targetWidth
+        }
+        if visible {
+            breakpointGutterView.configure(state: state, onToggle: onToggle)
+        } else {
+            breakpointGutterView.reset()
+        }
     }
     
     private func formatURL(_ urlString: String?) -> String {
