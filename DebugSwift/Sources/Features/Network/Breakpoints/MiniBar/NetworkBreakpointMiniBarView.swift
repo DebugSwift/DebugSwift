@@ -8,7 +8,7 @@
 import UIKit
 
 final class NetworkBreakpointMiniBarView: UIView {
-    private static weak var activeBar: NetworkBreakpointMiniBarView?
+    private(set) static weak var activeBar: NetworkBreakpointMiniBarView?
     private static let progressAnimationKey = "DebugSwift.miniBar.borderProgress"
 
     var onExpand: (() -> Void)?

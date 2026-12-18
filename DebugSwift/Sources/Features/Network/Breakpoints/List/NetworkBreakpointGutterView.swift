@@ -30,8 +30,11 @@ final class NetworkBreakpointGutterView: UIButton {
     }
 
     func reset() {
-        setImage(nil, for: .normal)
+        if image(for: .normal) != nil {
+            setImage(nil, for: .normal)
+        }
         onToggle = nil
+        isEnabled = false
     }
 
     private func setup() {

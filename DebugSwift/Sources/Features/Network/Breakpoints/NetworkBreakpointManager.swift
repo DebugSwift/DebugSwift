@@ -53,6 +53,7 @@ final class NetworkBreakpointManager: @unchecked Sendable {
 
     private var _isGlobalEnabled = false
     private var _rules: [NetworkBreakpointRule] = []
+    private var didLoadPersistedRules = false
 
     @MainActor private var pendingSessions: [QueuedSession] = []
     @MainActor private var activeSession: ActiveSession?
@@ -61,9 +62,7 @@ final class NetworkBreakpointManager: @unchecked Sendable {
     @MainActor private weak var activeSheetVC: NetworkBreakpointSheetViewController?
     @MainActor private var countdownTimer: Timer?
 
-    private init() {
-        _rules = loadPersistedRules()
-    }
+    private init() {}
 
     // MARK: - Rule Store & Persistence
 
@@ -71,18 +70,34 @@ final class NetworkBreakpointManager: @unchecked Sendable {
         get { stateQueue.sync { _isGlobalEnabled } }
         set {
             stateQueue.sync(flags: .barrier) {
+                if newValue {
+                    ensurePersistedRulesLoadedLocked()
+                }
                 _isGlobalEnabled = newValue
             }
         }
     }
 
     var rules: [NetworkBreakpointRule] {
-        stateQueue.sync { _rules }
+        let existing: [NetworkBreakpointRule]? = stateQueue.sync {
+            didLoadPersistedRules ? _rules : nil
+        }
+        if let existing {
+            return existing
+        }
+        return stateQueue.sync(flags: .barrier) {
+            ensurePersistedRulesLoadedLocked()
+            return _rules
+        }
     }
 
     func setRules(_ newRules: [NetworkBreakpointRule]) {
-        updateRulesLocked { rules in
-            rules = newRules
+        stateQueue.sync(flags: .barrier) {
+            didLoadPersistedRules = true
+            _rules = newRules
+            persistenceQueue.async { [weak self] in
+                self?.persistRules(newRules)
+            }
         }
     }
 
@@ -140,6 +155,7 @@ final class NetworkBreakpointManager: @unchecked Sendable {
 
     private func updateRulesLocked(_ mutation: (inout [NetworkBreakpointRule]) -> Void) {
         stateQueue.sync(flags: .barrier) {
+            ensurePersistedRulesLoadedLocked()
             mutation(&_rules)
             let snapshot = _rules
             // Enqueue persistence inside the barrier so disk writes preserve exact mutation order.
@@ -147,6 +163,12 @@ final class NetworkBreakpointManager: @unchecked Sendable {
                 self?.persistRules(snapshot)
             }
         }
+    }
+
+    private func ensurePersistedRulesLoadedLocked() {
+        guard !didLoadPersistedRules else { return }
+        _rules = loadPersistedRules()
+        didLoadPersistedRules = true
     }
 
     static func ruleMatches(
@@ -174,8 +196,11 @@ final class NetworkBreakpointManager: @unchecked Sendable {
     // MARK: - Matching
 
     func matchingRule(for request: URLRequest) -> NetworkBreakpointRule? {
-        let (enabled, snapshotRules) = stateQueue.sync { (_isGlobalEnabled, _rules) }
-        guard enabled, let url = request.url else { return nil }
+        let snapshotRules: [NetworkBreakpointRule]? = stateQueue.sync {
+            guard _isGlobalEnabled else { return nil }
+            return _rules
+        }
+        guard let snapshotRules, let url = request.url else { return nil }
 
         let method = request.httpMethod?.uppercased()
         return snapshotRules.first { rule in

@@ -147,9 +147,10 @@ final class CustomWindow: UIWindow {
             return true
         }
 
-        if let miniBar = subviews
-            .compactMap({ $0 as? NetworkBreakpointMiniBarView })
-            .first(where: { !$0.isHidden && $0.alpha > 0.01 }),
+        if let miniBar = NetworkBreakpointMiniBarView.activeBar,
+           miniBar.superview === self,
+           !miniBar.isHidden,
+           miniBar.alpha > 0.01,
            miniBar.point(inside: convert(point, to: miniBar), with: event) {
             return true
         }
