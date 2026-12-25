@@ -8,37 +8,41 @@
 
 import Foundation
 
-final class ThreadOperator: NSObject {
-    private let thread: Thread
-    private let modes: [RunLoop.Mode]
+final class ThreadOperator {
+    private let thread = Thread.current
+    private let modes: [String]
 
-    private var operation: (() -> Void)?
-
-    override init() {
-        self.thread = Thread.current
-
-        if let mode = RunLoop.current.currentMode {
-            self.modes = [mode, .default].map { $0 }
-        } else {
-            self.modes = [.default]
-        }
-
-        super.init()
+    init() {
+        let mode = RunLoop.current.currentMode ?? .default
+        modes = mode == .default ? [mode.rawValue] : [mode.rawValue, RunLoop.Mode.default.rawValue]
     }
 
     func execute(_ operation: @escaping () -> Void) {
-        self.operation = operation
-        perform(
-            #selector(operate),
+        if Thread.current === thread {
+            operation()
+            return
+        }
+
+        // Each pending selector retains its own callback until the loading run loop delivers it.
+        Callback(operation).perform(
+            #selector(Callback.invoke),
             on: thread,
             with: nil,
-            waitUntilDone: true,
-            modes: modes.map(\.rawValue)
+            waitUntilDone: false,
+            modes: modes
         )
-        self.operation = nil
     }
 
-    @objc private func operate() {
-        operation?()
+    private final class Callback: NSObject {
+        private let operation: () -> Void
+
+        init(_ operation: @escaping () -> Void) {
+            self.operation = operation
+        }
+
+        @objc
+        func invoke() {
+            operation()
+        }
     }
 }
