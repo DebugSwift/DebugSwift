@@ -35,6 +35,14 @@ final class AppViewController: BaseController, MainFeatureType {
     override func viewDidLoad() {
         super.viewDidLoad()
         setupTable()
+        let share = UIBarButtonItem(barButtonSystemItem: .action, target: self, action: #selector(shareDiagnostics))
+        share.accessibilityLabel = "Share Diagnostics"
+        share.accessibilityIdentifier = "DebugSwift.app.shareDiagnostics"
+        navigationItem.rightBarButtonItem = share
+    }
+
+    @objc private func shareDiagnostics() {
+        navigationController?.pushViewController(DiagnosticsViewController(), animated: true)
     }
 
     func setupTable() {
