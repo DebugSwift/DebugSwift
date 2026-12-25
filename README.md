@@ -66,6 +66,12 @@ DebugSwift
 - **Custom Actions:** Add your own debugging actions and info
 - **Event Timeline:** Unified stream of debug events, including your own analytics events
 
+#### Share Diagnostics
+
+Open **App → Share Diagnostics**, select sections, preview the report and use the system share button. The ZIP contains the reviewed report and, only when requested, a screenshot of the host window. Only share data from a test device that you have permission to disclose. Review free text for secrets. Filtering cannot guarantee their absence.
+
+The report uses existing in-process buffers, up to 500 recent entries per stream, a 128 KiB text budget per section and up to five recent crash summaries. Disabled capture sources and hidden tabs are respected. OSLog must be enabled to collect entries. Request summaries omit paths, query strings, headers and bodies. Saved sessions (up to 500 recent requests across sessions) and SwiftData record counts are optional. No database or raw agent file is attached. For individual requests use the existing Network HAR export. The system activity controller owns destination selection. Dismissing it removes the temporary archive.
+
 ### 🎨 Interface Tools
 - **Grid Overlay:** Visual alignment grid with customizable colors and opacity
 - **View Hierarchy:** 3D interactive view hierarchy inspector
