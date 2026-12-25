@@ -52,9 +52,24 @@ final class DiagnosticsTests: XCTestCase {
         let view = try XCTUnwrap(host.rootViewController?.viewIfLoaded)
         let overlay = CustomWindow(windowScene: scene)
         overlay.rootViewController = UIViewController()
-        overlay.rootViewController?.loadViewIfNeeded()
-        XCTAssertTrue(DiagnosticsViewController.screenshotSource(in: overlay) === view)
+        overlay.windowLevel = .alert + 1
+        defer {
+            overlay.isHidden = true
+            host.makeKey()
+        }
         XCTAssertTrue(DiagnosticsViewController.screenshotSource(in: host) === view)
+        XCTAssertTrue(DiagnosticsViewController.screenshotSource(in: overlay) === view)
+
+        overlay.makeKeyAndVisible()
+        XCTAssertTrue(overlay.isKeyWindow)
+        XCTAssertTrue(DiagnosticsViewController.screenshotSource(in: overlay) === view)
+
+        let other = UIWindow(windowScene: scene)
+        other.rootViewController = UIViewController()
+        other.isHidden = false
+        XCTAssertNil(DiagnosticsViewController.screenshotSource(in: overlay))
+        other.isHidden = true
+        XCTAssertTrue(DiagnosticsViewController.screenshotSource(in: overlay) === view)
     }
 
     @MainActor

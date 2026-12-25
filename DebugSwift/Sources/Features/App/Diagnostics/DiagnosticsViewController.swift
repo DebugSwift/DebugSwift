@@ -63,10 +63,16 @@ final class DiagnosticsViewController: UITableViewController {
     static func screenshotSource(in window: UIWindow) -> UIView? {
         // The floating inspector lives in a separate window above the host app.
         guard window is CustomWindow else { return window.rootViewController?.viewIfLoaded }
-        let host = window.windowScene?.windows.first {
-            $0.isKeyWindow && !$0.isHidden && $0.windowLevel == .normal && !($0 is CustomWindow)
+        guard let scene = window.windowScene else { return nil }
+        let hosts = scene.windows.filter {
+            $0.windowLevel == .normal && !$0.isHidden && $0.alpha > 0 && !($0 is CustomWindow)
         }
-        return host?.rootViewController?.viewIfLoaded
+        if let keyWindow = hosts.first(where: \.isKeyWindow) {
+            return keyWindow.rootViewController?.viewIfLoaded
+        }
+        // The inspector can become key. Never guess between multiple app windows.
+        guard window.isKeyWindow, hosts.count == 1 else { return nil }
+        return hosts.first?.rootViewController?.viewIfLoaded
     }
 
     @objc
