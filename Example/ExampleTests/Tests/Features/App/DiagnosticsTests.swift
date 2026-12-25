@@ -46,6 +46,28 @@ final class DiagnosticsTests: XCTestCase {
     }
 
     @MainActor
+    func testStandardErrorRequiresCrashCaptureEvenWithConsoleEnabled() async throws {
+        let previous = DebugSwift.App.shared.disableMethods
+        defer { DebugSwift.App.shared.disableMethods = previous }
+        DebugSwift.App.shared.disableMethods = [.crashManager]
+
+        XCTAssertTrue(DiagnosticsReport.Section.console.isAvailable)
+        XCTAssertFalse(DiagnosticsReport.Section.stderr.isAvailable)
+        let report = try await DiagnosticsReport.snapshot(including: [.console, .stderr], screenshot: nil)
+        XCTAssertEqual(Set(report.sections.keys), [.console])
+    }
+
+    func testExcludedEventsDoNotConsumeTheReportBudget() {
+        let now = Date()
+        let app = DebugEvent(timestamp: now, domain: .app, summary: "Flow resumed")
+        let network = DebugEvent(timestamp: now, domain: .network, summary: "Private route")
+        let hidden = DebugEvent(timestamp: now, domain: .performance, summary: "Hidden sample")
+        let events = [app] + Array(repeating: network, count: DiagnosticsReport.entryLimit) + [hidden]
+        let lines = DiagnosticsReport.recentEvents(events, hiding: [.performance])
+        XCTAssertEqual(lines, ["\(now) [app] Flow resumed"])
+    }
+
+    @MainActor
     func testScreenshotUsesHostViewInTheInspectorsScene() throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let host = try XCTUnwrap(scene.windows.first { $0.isKeyWindow && !($0 is CustomWindow) })

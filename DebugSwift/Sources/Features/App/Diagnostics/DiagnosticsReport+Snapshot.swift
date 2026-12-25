@@ -5,8 +5,10 @@ extension DiagnosticsReport.Section {
         let hidden = FeatureHandling.hiddenFeatures
         let disabled = DebugSwift.App.shared.disableMethods
         switch self {
-        case .console, .stderr:
+        case .console:
             return !disabled.contains(.console)
+        case .stderr:
+            return !disabled.contains(.console) && !disabled.contains(.crashManager)
         case .oslog:
             if #available(iOS 15, *) { return true }
             return false
@@ -55,11 +57,7 @@ extension DiagnosticsReport {
                     lines[section] = OSLogMonitor.shared.entries.suffix(entryLimit).map(\.formattedLine)
                 }
             case .events:
-                let hidden = Set(FeatureHandling.hiddenFeatures.map(\.rawValue))
-                lines[section] = EventBusSubscriber.shared.events.suffix(entryLimit).compactMap { event in
-                    guard event.domain != .network, !hidden.contains(event.domain.rawValue) else { return nil }
-                    return "\(event.timestamp) [\(event.domain.rawValue)] \(event.summary)"
-                }
+                lines[section] = recentEvents(EventBusSubscriber.shared.events, hiding: FeatureHandling.hiddenFeatures)
             case .network:
                 lines[section] = HttpDatasource.shared.httpModels.suffix(entryLimit).map {
                     request(method: $0.method, url: $0.url, status: $0.statusCode, duration: $0.totalDuration)
@@ -92,6 +90,12 @@ extension DiagnosticsReport {
             }
             return report
         }.value
+    }
+
+    static func recentEvents(_ events: [DebugEvent], hiding features: [DebugSwiftFeature]) -> [String] {
+        let hidden = Set(features.map(\.rawValue))
+        let visible = events.lazy.filter { $0.domain != .network && !hidden.contains($0.domain.rawValue) }
+        return visible.suffix(entryLimit).map { "\($0.timestamp) [\($0.domain.rawValue)] \($0.summary)" }
     }
 
     // Sessions arrive newest first, requests oldest first. The log formatter retains the tail.
