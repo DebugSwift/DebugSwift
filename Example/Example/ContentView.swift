@@ -235,6 +235,7 @@ struct ContentView: View {
             DebugSwift.debugViewControllerDidDismiss()
         }) {
             DebugViewControllerRepresentable(onDismiss: { showDebugger = false })
+                .preferredColorScheme(.dark)
                 .ignoresSafeArea()
         }
     }
@@ -243,40 +244,18 @@ struct ContentView: View {
 struct DebugViewControllerRepresentable: UIViewControllerRepresentable {
     let onDismiss: () -> Void
 
-    func makeUIViewController(context: Context) -> UINavigationController {
-        let debugVC = DebugSwift.debugViewController()
-
-        let closeButton = UIBarButtonItem(
-            image: UIImage(systemName: "xmark"),
-            style: .plain,
-            target: context.coordinator,
-            action: #selector(Coordinator.close)
-        )
-        closeButton.tintColor = .white
-        debugVC.navigationItem.rightBarButtonItem = closeButton
-
-        // Outer nav controller matches WindowManager's structure used by FloatingView
-        let nav = UINavigationController(rootViewController: debugVC)
-        let appearance = UINavigationBarAppearance()
-        appearance.configureWithTransparentBackground()
-        appearance.backgroundColor = .black
-        appearance.shadowColor = .clear
-        nav.navigationBar.standardAppearance = appearance
-        nav.navigationBar.scrollEdgeAppearance = appearance
-        nav.navigationBar.compactAppearance = appearance
-        nav.navigationBar.shadowImage = UIImage()
-        nav.overrideUserInterfaceStyle = .dark
-        return nav
+    func makeUIViewController(context: Context) -> UIViewController {
+        let inspector = DebugSwift.debugViewController()
+        for case let navigation as UINavigationController in inspector.children {
+            guard let item = navigation.viewControllers.first?.navigationItem else { continue }
+            let close = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [onDismiss] _ in
+                onDismiss()
+            })
+            close.accessibilityLabel = "Close DebugSwift"
+            item.leftBarButtonItems = [close] + (item.leftBarButtonItems ?? [])
+        }
+        return inspector
     }
 
-    func updateUIViewController(_ uiViewController: UINavigationController, context: Context) {}
-
-    func makeCoordinator() -> Coordinator { Coordinator(onDismiss: onDismiss) }
-
-    class Coordinator: NSObject {
-        let onDismiss: () -> Void
-        init(onDismiss: @escaping () -> Void) { self.onDismiss = onDismiss }
-
-        @objc func close() { onDismiss() }
-    }
+    func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
 }
