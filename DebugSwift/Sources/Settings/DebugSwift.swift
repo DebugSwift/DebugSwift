@@ -21,6 +21,7 @@ public class DebugSwift {
         FeatureHandling.setup(hide: features, disable: methods, enableBeta: betaFeatures)
         LaunchTimeTracker.shared.measureAppStartUpTime()
         setupEventBusLifecycleListeners()
+        DispatchQueue.global(qos: .utility).async { _ = DiagnosticsReport.stagingDirectory }
 
         return self
     }
