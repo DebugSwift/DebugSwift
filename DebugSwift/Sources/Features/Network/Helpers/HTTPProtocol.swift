@@ -78,6 +78,7 @@ public final class CustomHTTPProtocol: URLProtocol, @unchecked Sendable {
         request
     }
 
+    // Check this on the loading thread: stopLoading can invalidate the session before a queued callback runs.
     private var session: URLSession?
     private var dataTask: URLSessionDataTask?
     private var cachePolicy: URLCache.StoragePolicy = .notAllowed
@@ -421,11 +422,7 @@ public final class CustomHTTPProtocol: URLProtocol, @unchecked Sendable {
 
     public override func stopLoading() {
         dataTask?.cancel()
-
-        if let task = dataTask {
-            task.cancel()
-            dataTask = nil
-        }
+        dataTask = nil
         
         // Invalidate session to break retain cycle
         session?.invalidateAndCancel()
@@ -568,7 +565,7 @@ extension CustomHTTPProtocol: URLSessionDataDelegate {
         completionHandler: @escaping (URLRequest?) -> Void
     ) {
         threadOperator?.execute { [weak self] in
-            guard let self else { return }
+            guard let self, self.session != nil else { return completionHandler(nil) }
             Debug.print(#function)
 
             self.client?.urlProtocol(self, wasRedirectedTo: request, redirectResponse: response)
@@ -584,7 +581,7 @@ extension CustomHTTPProtocol: URLSessionDataDelegate {
         completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
     ) {
         threadOperator?.execute { [weak self] in
-            guard let self else { return }
+            guard let self, self.session != nil else { return completionHandler(.cancel) }
             Debug.print(#function)
 
             if let response = response as? HTTPURLResponse, let request = dataTask.originalRequest {
@@ -611,7 +608,7 @@ extension CustomHTTPProtocol: URLSessionDataDelegate {
 
     public func urlSession(_: URLSession, dataTask _: URLSessionDataTask, didReceive data: Data) {
         threadOperator?.execute { [weak self] in
-            guard let self else { return }
+            guard let self, self.session != nil else { return }
             Debug.print(#function)
             
             if self.matchedRewriteRule != nil {
@@ -699,7 +696,7 @@ extension CustomHTTPProtocol: URLSessionDataDelegate {
 
     public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         threadOperator?.execute { [weak self] in
-            guard let self else { return }
+            guard let self, self.session != nil else { return }
             if let error {
                 self.error = error
                 if self.canRetry(error: error as NSError), let request = task.originalRequest {
@@ -754,7 +751,7 @@ extension CustomHTTPProtocol: URLSessionTaskDelegate {
         totalBytesExpectedToSend: Int64
     ) {
         threadOperator?.execute { [weak self] in
-            guard let self else { return }
+            guard let self, self.session != nil else { return }
             Debug.print(#function)
 
             DebugSwift.Network.shared.delegate?.urlSession(
@@ -776,8 +773,8 @@ extension CustomHTTPProtocol: URLSessionTaskDelegate {
         completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
     ) {
         threadOperator?.execute { [weak self] in
-            guard let self else {
-                completionHandler(.performDefaultHandling, nil)
+            guard let self, self.session != nil else {
+                completionHandler(.cancelAuthenticationChallenge, nil)
                 return
             }
             
@@ -806,8 +803,8 @@ extension CustomHTTPProtocol: URLSessionTaskDelegate {
         completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
     ) {
         threadOperator?.execute { [weak self] in
-            guard let self else {
-                completionHandler(.performDefaultHandling, nil)
+            guard let self, self.session != nil else {
+                completionHandler(.cancelAuthenticationChallenge, nil)
                 return
             }
             
@@ -836,8 +833,8 @@ extension CustomHTTPProtocol: URLSessionTaskDelegate {
         completionHandler: @escaping @Sendable (URLSession.DelayedRequestDisposition, URLRequest?) -> Void
     ) {
         threadOperator?.execute { [weak self] in
-            guard let self else {
-                completionHandler(.continueLoading, nil)
+            guard let self, self.session != nil else {
+                completionHandler(.cancel, nil)
                 return
             }
             
@@ -858,7 +855,7 @@ extension CustomHTTPProtocol: URLSessionTaskDelegate {
         taskIsWaitingForConnectivity task: URLSessionTask
     ) {
         threadOperator?.execute { [weak self] in
-            guard let self else { return }
+            guard let self, self.session != nil else { return }
             
             Debug.print(#function)
             
