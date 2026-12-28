@@ -158,6 +158,11 @@ public final class CustomHTTPProtocol: URLProtocol, @unchecked Sendable {
 
         Debug.print(request.requestId)
 
+        // Precedence: a matching breakpoint rule (request, response, or both) takes priority
+        // over overlapping Delay, Failure, and Response Rewrite injection rules.
+        // TODO: Compose the full network-injection pipeline with breakpoints in a follow-up
+        // (handle short-circuit rewrite vs response breakpoints, multiple-match alert collisions,
+        // and synchronous delay cancellation).
         matchedBreakpointRule = NetworkBreakpointManager.shared.matchingRule(for: request)
         if let breakpointRule = matchedBreakpointRule {
             var outgoingRequest = (newRequest.copy() as? URLRequest) ?? (newRequest as URLRequest)

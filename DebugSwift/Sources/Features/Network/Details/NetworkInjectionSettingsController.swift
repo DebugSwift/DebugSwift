@@ -99,7 +99,7 @@ final class NetworkInjectionSettingsController: BaseTableController {
         case .rewrite:
             return "Warning: Broad wildcard patterns (such as *) and many rewrite rules can reduce network matching performance."
         case .breakpoints:
-            return "When enabled, a breakpoint gutter appears on HTTP requests in the Network list."
+            return "When enabled, a breakpoint gutter appears on HTTP requests in the Network list. Matching breakpoints take precedence over overlapping delay, failure, and rewrite rules."
         case .delay, .failure:
             return nil
         }
