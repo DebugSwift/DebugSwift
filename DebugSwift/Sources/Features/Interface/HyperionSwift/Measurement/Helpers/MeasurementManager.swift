@@ -10,6 +10,10 @@ import UIKit
 
 @MainActor
 class MeasurementManager {
+    /// Covers 1 physical pixel of rounding drift on @2x (0.5pt) and @3x (0.33pt) displays
+    /// so touching edges or aligned SwiftUI sublayers still produce measurement lines.
+    private let subpixelTolerance: CGFloat = 0.5
+
     private var measurementViews: [UIView] = []
     private var selectedViewsStyling: [CAShapeLayer] = []
     private var compareViewStyling: [CAShapeLayer] = []
@@ -35,47 +39,51 @@ class MeasurementManager {
     }
 
     func reset() {
+        clearAllStyling()
         setup()
-        delegate?.attachedWindow?.layer.sublayers?.removeAll()
     }
 
     func frame(_ rect1: CGRect?, insideFrame rect2: CGRect?) -> Bool {
         guard let rect1 = rect1, let rect2 = rect2 else { return false }
-        return rect2.contains(rect1)
+        return rect2.insetBy(dx: -subpixelTolerance, dy: -subpixelTolerance).contains(rect1)
     }
 
-    func addBorder(in view: UIView, forSelected selectedView: UIView?) {
+    func addBorder(in view: UIView, forSelected selectedTarget: MeasurementTarget?) {
         guard
-            let selectedView,
+            let selectedTarget,
             let attachedWindow = delegate?.attachedWindow
         else {
             reset()
             return
         }
 
-        let shape = measurementFactory.setPath(in: view, for: selectedView, with: attachedWindow)
+        let shape = measurementFactory.setPath(in: view, for: selectedTarget, with: attachedWindow)
         selectedViewsStyling.append(shape)
 
-        let lines = measurementFactory.setLines(in: view, for: selectedView, with: attachedWindow)
+        let lines = measurementFactory.setLines(in: view, for: selectedTarget, with: attachedWindow)
         selectedViewsStyling.append(contentsOf: lines)
     }
 
-    func addBorder(in view: UIView, forCompare compareView: UIView?) {
+    func addBorder(in view: UIView, forCompare compareTarget: MeasurementTarget?) {
         guard
-            let compareView,
+            let compareTarget,
             let attachedWindow = delegate?.attachedWindow
         else {
             reset()
             return
         }
 
-        let shape = measurementFactory.setPath(in: view, forCompare: compareView, with: attachedWindow)
+        let shape = measurementFactory.setPath(in: view, forCompare: compareTarget, with: attachedWindow)
         compareViewStyling.append(shape)
     }
 
-    func placeTopMeasurementBetweenSelectedView(in view: UIView, _ selectedView: UIView, comparisonView: UIView) {
-        let globalSelectedRect = selectedView.superview?.convert(selectedView.frame, to: view) ?? CGRect.zero
-        let globalComparisonViewRect = comparisonView.superview?.convert(comparisonView.frame, to: view) ?? CGRect.zero
+    func placeTopMeasurementBetweenSelectedView(
+        in view: UIView,
+        _ selectedTarget: MeasurementTarget,
+        comparisonTarget: MeasurementTarget
+    ) {
+        let globalSelectedRect = selectedTarget.rect(in: view, attachedWindow: delegate?.attachedWindow) ?? CGRect.zero
+        let globalComparisonViewRect = comparisonTarget.rect(in: view, attachedWindow: delegate?.attachedWindow) ?? CGRect.zero
 
         let topSelectedView = CGPoint(x: globalSelectedRect.origin.x + globalSelectedRect.size.width / 2, y: globalSelectedRect.origin.y)
 
@@ -105,7 +113,7 @@ class MeasurementManager {
                 center: CGPoint(x: centerX + offsetX, y: centerY)
             )
 
-        } else if globalSelectedRect.origin.y >= globalComparisonViewRect.origin.y + globalComparisonViewRect.size.height {
+        } else if globalSelectedRect.origin.y + subpixelTolerance >= globalComparisonViewRect.origin.y + globalComparisonViewRect.size.height {
             let belowCompareView = CGPoint(x: topSelectedView.x, y: globalComparisonViewRect.origin.y + globalComparisonViewRect.size.height)
 
             let topMeasurementPath = measurementFactory.measurementPath(startPoint: topSelectedView, endPoint: belowCompareView)
@@ -114,7 +122,7 @@ class MeasurementManager {
                 forPath: topMeasurementPath
             )
 
-            let distance = abs(belowCompareView.y - topSelectedView.y)
+            let distance = max(0, topSelectedView.y - belowCompareView.y)
             let value = String(format: "%0.1fpt", distance)
             let centerY = topSelectedView.y + (belowCompareView.y - topSelectedView.y) / 2
             let centerX = belowCompareView.x
@@ -131,9 +139,13 @@ class MeasurementManager {
         }
     }
 
-    func placeBottomMeasurementBetweenSelectedView(in view: UIView, _ selectedView: UIView, comparisonView: UIView) {
-        let globalSelectedRect = selectedView.superview?.convert(selectedView.frame, to: view) ?? CGRect.zero
-        let globalComparisonViewRect = comparisonView.superview?.convert(comparisonView.frame, to: view) ?? CGRect.zero
+    func placeBottomMeasurementBetweenSelectedView(
+        in view: UIView,
+        _ selectedTarget: MeasurementTarget,
+        comparisonTarget: MeasurementTarget
+    ) {
+        let globalSelectedRect = selectedTarget.rect(in: view, attachedWindow: delegate?.attachedWindow) ?? CGRect.zero
+        let globalComparisonViewRect = comparisonTarget.rect(in: view, attachedWindow: delegate?.attachedWindow) ?? CGRect.zero
 
         let belowSelectedView = CGPoint(x: globalSelectedRect.origin.x + (globalSelectedRect.size.width / 2), y: globalSelectedRect.origin.y + globalSelectedRect.size.height)
 
@@ -159,7 +171,7 @@ class MeasurementManager {
                 value: value, 
                 center: CGPoint(x: centerX + offsetX, y: centerY)
             )
-        } else if belowSelectedView.y <= globalComparisonViewRect.origin.y {
+        } else if belowSelectedView.y <= globalComparisonViewRect.origin.y + subpixelTolerance {
             let comparisonTop = CGPoint(x: belowSelectedView.x, y: globalComparisonViewRect.origin.y)
             let bottomMeasurementPath = measurementFactory.measurementPath(startPoint: belowSelectedView, endPoint: comparisonTop)
             addShape(
@@ -167,7 +179,7 @@ class MeasurementManager {
                 forPath: bottomMeasurementPath
             )
 
-            let distance = abs(belowSelectedView.y - comparisonTop.y)
+            let distance = max(0, comparisonTop.y - belowSelectedView.y)
             let value = String(format: "%0.1fpt", distance)
             let centerY = belowSelectedView.y + ((comparisonTop.y - belowSelectedView.y) / 2)
             let centerX = comparisonTop.x
@@ -183,9 +195,13 @@ class MeasurementManager {
         }
     }
 
-    func placeLeftMeasurementBetweenSelectedView(in view: UIView, _ selectedView: UIView, comparisonView: UIView) {
-        let globalSelectedRect = selectedView.superview?.convert(selectedView.frame, to: view) ?? CGRect.zero
-        let globalComparisonViewRect = comparisonView.superview?.convert(comparisonView.frame, to: view) ?? CGRect.zero
+    func placeLeftMeasurementBetweenSelectedView(
+        in view: UIView,
+        _ selectedTarget: MeasurementTarget,
+        comparisonTarget: MeasurementTarget
+    ) {
+        let globalSelectedRect = selectedTarget.rect(in: view, attachedWindow: delegate?.attachedWindow) ?? CGRect.zero
+        let globalComparisonViewRect = comparisonTarget.rect(in: view, attachedWindow: delegate?.attachedWindow) ?? CGRect.zero
 
         let leftSelectedView = CGPoint(x: globalSelectedRect.origin.x, y: globalSelectedRect.origin.y + globalSelectedRect.size.height / 2)
 
@@ -211,7 +227,7 @@ class MeasurementManager {
                 value: value,
                 center: CGPoint(x: centerX, y: centerY + offsetY)
             )
-        } else if leftSelectedView.x >= globalComparisonViewRect.origin.x + globalComparisonViewRect.size.width {
+        } else if leftSelectedView.x + subpixelTolerance >= globalComparisonViewRect.origin.x + globalComparisonViewRect.size.width {
             let rightCompareView = CGPoint(x: globalComparisonViewRect.origin.x + globalComparisonViewRect.size.width, y: leftSelectedView.y)
 
             let leftMeasurementPath = measurementFactory.measurementPath(startPoint: leftSelectedView, endPoint: rightCompareView)
@@ -220,7 +236,7 @@ class MeasurementManager {
                 forPath: leftMeasurementPath
             )
 
-            let distance = abs(leftSelectedView.x - rightCompareView.x)
+            let distance = max(0, leftSelectedView.x - rightCompareView.x)
             let value = String(format: "%0.1fpt", distance)
             let centerX = rightCompareView.x + (leftSelectedView.x - rightCompareView.x) / 2
             let centerY = rightCompareView.y
@@ -236,9 +252,13 @@ class MeasurementManager {
         }
     }
 
-    func placeRightMeasurementBetweenSelectedView(in view: UIView, _ selectedView: UIView, comparisonView: UIView) {        
-        let globalSelectedRect = selectedView.superview?.convert(selectedView.frame, to: view) ?? CGRect.zero
-        let globalComparisonViewRect = comparisonView.superview?.convert(comparisonView.frame, to: view) ?? CGRect.zero
+    func placeRightMeasurementBetweenSelectedView(
+        in view: UIView,
+        _ selectedTarget: MeasurementTarget,
+        comparisonTarget: MeasurementTarget
+    ) {
+        let globalSelectedRect = selectedTarget.rect(in: view, attachedWindow: delegate?.attachedWindow) ?? CGRect.zero
+        let globalComparisonViewRect = comparisonTarget.rect(in: view, attachedWindow: delegate?.attachedWindow) ?? CGRect.zero
 
         let rightSelectedView = CGPoint(x: globalSelectedRect.origin.x + globalSelectedRect.size.width, y: globalSelectedRect.origin.y + globalSelectedRect.size.height / 2)
 
@@ -267,7 +287,7 @@ class MeasurementManager {
                 value: value,
                 center: CGPoint(x: centerX, y: centerY + offsetY)
             )
-        } else if rightSelectedView.x <= globalComparisonViewRect.origin.x {
+        } else if rightSelectedView.x <= globalComparisonViewRect.origin.x + subpixelTolerance {
             let leftGlobalView = CGPoint(x: globalComparisonViewRect.origin.x, y: rightSelectedView.y)
 
             let leftMeasurementPath = measurementFactory.measurementPath(startPoint: rightSelectedView, endPoint: leftGlobalView)
@@ -276,7 +296,7 @@ class MeasurementManager {
                 forPath: leftMeasurementPath
             )
 
-            let distance = abs(rightSelectedView.x - leftGlobalView.x)
+            let distance = max(0, leftGlobalView.x - rightSelectedView.x)
             let value = String(format: "%0.1fpt", distance)
             let centerX = rightSelectedView.x + (leftGlobalView.x - rightSelectedView.x) / 2
             let centerY = leftGlobalView.y

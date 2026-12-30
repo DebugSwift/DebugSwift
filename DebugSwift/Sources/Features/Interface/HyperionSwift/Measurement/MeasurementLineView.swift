@@ -20,8 +20,9 @@ class MeasurementsView: UIView {
 
     private weak var delegate: MeasurementViewDelegate?
 
-    private var selectedView: UIView?
-    private var compareView: UIView?
+    private var selectedTarget: MeasurementTarget?
+    private var selectedTargetCandidates: [MeasurementTarget] = []
+    private var compareTarget: MeasurementTarget?
 
     required init(delegate: MeasurementViewDelegate?) {
         super.init(frame: .zero)
@@ -44,7 +45,7 @@ class MeasurementsView: UIView {
     }
 
     public func viewSelected(_ selection: UIView) {
-        handleViewSelection(selection)
+        handleTargetSelection(.view(selection), candidates: [])
     }
 
     private func setupGestures() {
@@ -67,31 +68,41 @@ class MeasurementsView: UIView {
         let point = tapGesture.location(in: self)
         // Convert the tap point to the attached window's coordinate system
         let pointInAttachedWindow = convert(point, to: attachedWindow)
-        let selectedViews = ViewHelper.findSubviews(in: attachedWindow, intersectingPoint: pointInAttachedWindow)
+        let targets = ViewHelper.findTargets(in: attachedWindow, intersectingPoint: pointInAttachedWindow)
 
-        handleViewSelection(selectedViews.first)
+        handleTargetSelection(targets.first, candidates: targets)
     }
 
-    private func handleViewSelection(_ selection: UIView?) {
-        if selection == compareView {
-            compareView = nil
+    private func handleTargetSelection(_ selection: MeasurementTarget?, candidates: [MeasurementTarget]) {
+        guard let selection else {
+            selectedTarget = nil
+            selectedTargetCandidates = []
+            compareTarget = nil
+            measurementManager.clearAllStyling()
+            return
+        }
+
+        if selection == compareTarget {
+            compareTarget = nil
             measurementManager.clearCompareStyling()
-        } else if selectedView == nil {
-            selectedView = selection
+        } else if selectedTarget == nil {
+            selectedTarget = selection
+            selectedTargetCandidates = candidates
             measurementManager.clearSelectedStyling()
-            measurementManager.addBorder(in: self, forSelected: selectedView)
-        } else if selection == selectedView {
-            selectedView = nil
-            compareView = nil
+            measurementManager.addBorder(in: self, forSelected: selectedTarget)
+        } else if selection == selectedTarget {
+            selectedTarget = nil
+            selectedTargetCandidates = []
+            compareTarget = nil
             measurementManager.clearCompareStyling()
             measurementManager.clearSelectedStyling()
         } else {
-            compareView = selection
+            compareTarget = selection
             measurementManager.clearCompareStyling()
-            measurementManager.addBorder(in: self, forCompare: compareView)
+            measurementManager.addBorder(in: self, forCompare: compareTarget)
         }
 
-        displayMeasurementViews(for: selectedView, comparedTo: compareView ?? selectedView?.superview)
+        displayMeasurementViews(for: selectedTarget, comparedTo: resolvedComparisonTarget())
     }
 
     func interactionViewWillTransition(to _: CGSize, with _: UIViewControllerTransitionCoordinator) {
@@ -99,40 +110,54 @@ class MeasurementsView: UIView {
     }
 
     func interactionViewDidTransition(to _: CGSize) {
-        if let selectedView = selectedView {
-            measurementManager.addBorder(in: self, forSelected: selectedView)
-            if compareView != nil {
-                measurementManager.addBorder(in: self, forCompare: compareView)
+        if let selectedTarget {
+            measurementManager.addBorder(in: self, forSelected: selectedTarget)
+            if let compareTarget {
+                measurementManager.addBorder(in: self, forCompare: compareTarget)
             }
-            displayMeasurementViews(for: selectedView, comparedTo: compareView ?? selectedView.superview)
+            displayMeasurementViews(for: selectedTarget, comparedTo: resolvedComparisonTarget())
         }
     }
 
-    private func displayMeasurementViews(for selectedView: UIView?, comparedTo compareView: UIView?) {
+    private func resolvedComparisonTarget() -> MeasurementTarget? {
+        if let compareTarget {
+            return compareTarget
+        }
+        guard let selectedTarget else { return nil }
+        return ViewHelper.enclosingTarget(
+            for: selectedTarget,
+            candidates: selectedTargetCandidates,
+            in: self,
+            attachedWindow: delegate?.attachedWindow
+        )
+    }
+
+    private func displayMeasurementViews(for selectedTarget: MeasurementTarget?, comparedTo compareTarget: MeasurementTarget?) {
 
         measurementManager.clearMeasurementViews()
 
-        guard let selectedView = selectedView else { return }
+        guard let selectedTarget else { return }
 
-        let globalSelectedRect = selectedView.superview?.convert(selectedView.frame, to: self)
-        let globalComparisonViewRect = compareView?.superview?.convert(compareView?.frame ?? CGRect.zero, to: self)
+        let attachedWindow = delegate?.attachedWindow
+        let globalSelectedRect = selectedTarget.rect(in: self, attachedWindow: attachedWindow)
+        let globalComparisonViewRect = compareTarget?.rect(in: self, attachedWindow: attachedWindow)
 
-        let viewsToMeasure: (UIView, UIView)
+        let targetsToMeasure: (MeasurementTarget, MeasurementTarget)
         if measurementManager.frame(globalSelectedRect, insideFrame: globalComparisonViewRect) {
-            viewsToMeasure = (selectedView, compareView ?? selectedView)
+            targetsToMeasure = (selectedTarget, compareTarget ?? selectedTarget)
         } else {
-            viewsToMeasure = (compareView ?? selectedView, selectedView)
+            targetsToMeasure = (compareTarget ?? selectedTarget, selectedTarget)
         }
 
-        placeMeasurements(for: viewsToMeasure)
+        placeMeasurements(for: targetsToMeasure)
     }
 
-    private func placeMeasurements(for views: (UIView, UIView)) {
-        let (view1, view2) = views
+    private func placeMeasurements(for targets: (MeasurementTarget, MeasurementTarget)) {
+        let (target1, target2) = targets
 
-        measurementManager.placeTopMeasurementBetweenSelectedView(in: self, view1, comparisonView: view2)
-        measurementManager.placeBottomMeasurementBetweenSelectedView(in: self, view1, comparisonView: view2)
-        measurementManager.placeLeftMeasurementBetweenSelectedView(in: self, view1, comparisonView: view2)
-        measurementManager.placeRightMeasurementBetweenSelectedView(in: self, view1, comparisonView: view2)
+        measurementManager.placeTopMeasurementBetweenSelectedView(in: self, target1, comparisonTarget: target2)
+        measurementManager.placeBottomMeasurementBetweenSelectedView(in: self, target1, comparisonTarget: target2)
+        measurementManager.placeLeftMeasurementBetweenSelectedView(in: self, target1, comparisonTarget: target2)
+        measurementManager.placeRightMeasurementBetweenSelectedView(in: self, target1, comparisonTarget: target2)
     }
 }

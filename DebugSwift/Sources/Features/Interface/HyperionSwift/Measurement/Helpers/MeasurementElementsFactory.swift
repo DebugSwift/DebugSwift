@@ -58,8 +58,8 @@ class MeasurementElementsFactory {
     // Calculate
 
     // First Target
-    func setPath(in mainView: UIView, for view: UIView, with attachedWindow: UIWindow) -> CAShapeLayer {
-        let globalSelectedRect = view.superview?.convert(view.frame, to: mainView) ?? CGRect.zero
+    func setPath(in mainView: UIView, for target: MeasurementTarget, with attachedWindow: UIWindow) -> CAShapeLayer {
+        let globalSelectedRect = target.rect(in: mainView, attachedWindow: attachedWindow) ?? CGRect.zero
 
         let path = UIBezierPath(rect: globalSelectedRect)
         let shape = CAShapeLayer()
@@ -76,8 +76,8 @@ class MeasurementElementsFactory {
     }
 
     // Second Target
-    func setPath(in mainView: UIView, forCompare view: UIView, with attachedWindow: UIWindow) -> CAShapeLayer {
-        let globalSelectedRect = view.superview?.convert(view.frame, to: mainView) ?? CGRect.zero
+    func setPath(in mainView: UIView, forCompare target: MeasurementTarget, with attachedWindow: UIWindow) -> CAShapeLayer {
+        let globalSelectedRect = target.rect(in: mainView, attachedWindow: attachedWindow) ?? CGRect.zero
 
         let path = UIBezierPath(rect: globalSelectedRect)
         let shape = CAShapeLayer()
@@ -95,8 +95,8 @@ class MeasurementElementsFactory {
     }
 
     // Columns lines
-    func setLines(in mainView: UIView, for view: UIView, with attachedWindow: UIWindow) -> [CAShapeLayer] {
-        guard let globalSelectedRect = view.superview?.convert(view.frame, to: mainView) else { return [] }
+    func setLines(in mainView: UIView, for target: MeasurementTarget, with attachedWindow: UIWindow) -> [CAShapeLayer] {
+        guard let globalSelectedRect = target.rect(in: mainView, attachedWindow: attachedWindow) else { return [] }
 
         let left = UIBezierPath()
         left.move(to: CGPoint(x: globalSelectedRect.origin.x, y: 0))
