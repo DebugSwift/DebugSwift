@@ -19,14 +19,44 @@ DebugSwift
 
 ---
 
-<img width="1970" alt="Image" src="https://github.com/user-attachments/assets/a569b038-9058-4260-ae7c-47f3376cf629" />
-<img width="1970" alt="Image" src="https://github.com/user-attachments/assets/35cbc0c4-4938-4b1f-bab2-69427aa66ffb" />
-<img width="1970" alt="Image" src="https://github.com/user-attachments/assets/334ccefa-5951-494f-8faa-5f016d39f946" />
-<img width="1970" alt="Image" src="https://github.com/user-attachments/assets/246cde3c-7a14-45de-ae01-e810c42d8e65" />
-<img width="1970" alt="Image" src="https://github.com/user-attachments/assets/fadde188-dcba-46d8-9460-762f9be98bd6" />
-<img width="1970" height="1184" alt="Image" src="https://github.com/user-attachments/assets/8085e55c-a7e6-4e3b-8ceb-8fc7034480fe" />
-<img width="1970" alt="Image" src="https://github.com/user-attachments/assets/a435a660-a4b2-4a3f-852e-a7bf0709e75e" />
-<img width="1970" alt="Image" src="https://github.com/user-attachments/assets/15f34de1-214f-4bc3-95bc-b25efc2d383e" />
+<table>
+  <tr>
+    <td colspan="2" align="center">
+      <img width="100%" alt="DebugSwift Overview" src="https://github.com/user-attachments/assets/0b821075-eb96-4b6c-a4d0-3e3bb01bd1ba" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img width="100%" alt="Screenshot 1" src="https://github.com/user-attachments/assets/9b2c4805-b324-4487-805e-e990a50daf48" />
+    </td>
+    <td width="50%" align="center">
+      <img width="100%" alt="Screenshot 2" src="https://github.com/user-attachments/assets/33b256ca-c327-4486-a47a-cdda5ebba89b" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img width="100%" alt="Screenshot 3" src="https://github.com/user-attachments/assets/e8544f48-96fb-47a9-b521-907086fbcce2" />
+    </td>
+    <td width="50%" align="center">
+      <img width="100%" alt="Screenshot 4" src="https://github.com/user-attachments/assets/9e7c5e1b-a6e1-4de8-a3cc-f7581b3da2af" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img width="100%" alt="Screenshot 5" src="https://github.com/user-attachments/assets/0ff7c26b-a584-44b9-8986-bfe7aa96145b" />
+    </td>
+    <td width="50%" align="center">
+      <img width="100%" alt="Screenshot 6" src="https://github.com/user-attachments/assets/6367198e-261c-42f3-8b6b-b08ca4df31f5" />
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">
+      <img width="100%" alt="Screenshot 7" src="https://github.com/user-attachments/assets/9b19dc1b-c249-4044-9b68-718989b9bc63" />
+    </td>
+  </tr>
+</table>
+
+---
 
 ## 📋 Table of Contents
 
@@ -45,6 +75,7 @@ DebugSwift
 ## Features
 
 ### 🌐 Network Inspector
+
 - **HTTP Monitoring:** Capture all requests/responses with detailed logs and filtering
 - **WKWebView Monitoring:** Capture `WKWebView` requests and responses
 - **WebSocket Inspector:** Zero-config automatic monitoring of WebSocket connections and frames
@@ -57,6 +88,7 @@ DebugSwift
 - **Network Injection:** Inject request delays, network/HTTP errors, and offline mocks
 
 ### ⚡ Performance
+
 - **Real-time Metrics:** Monitor CPU, memory, and FPS in real-time
 - **Memory Leak Detection:** Automatic detection of leaked ViewControllers and Views
 - **Thread Checker:** Detect main thread violations with detailed stack traces
@@ -69,6 +101,7 @@ DebugSwift
 - **Memory Warning Simulation:** Simulate memory pressure on demand
 
 ### 📱 App Tools
+
 - **Crash Reports:** Detailed crash analysis with screenshots, stack traces, and on-device symbolication
 - **Console Logs:** Real-time console output monitoring and filtering, including `OSLog` (iOS 15+)
 - **Device Info:** App version, build, device details, and more
@@ -81,6 +114,7 @@ DebugSwift
 - **Share Diagnostics:** Preview and share a diagnostics ZIP report with optional screenshot
 
 ### 🎨 Interface Tools
+
 - **Grid Overlay:** Visual alignment grid with customizable colors and opacity
 - **View Hierarchy:** 3D interactive view hierarchy inspector
 - **Touch Indicators:** Visual feedback for touch interactions
@@ -92,6 +126,7 @@ DebugSwift
 - **Documentation Recorder:** Record app interactions with annotated screenshots — taps shown as numbered circles, scrolls as arrows. Save, copy as grid, or share recordings
 
 ### 📁 Resources
+
 - **File Browser:** Navigate app sandbox and shared app group containers
 - **UserDefaults:** View, modify, diff, and undo app preferences at runtime
 - **Keychain:** Inspect keychain entries
