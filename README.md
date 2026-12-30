@@ -65,6 +65,7 @@ DebugSwift
 - [🔧 Troubleshooting](#troubleshooting)
 - [📝 Examples](#examples)
 - [🔧 Configuration](#configuration)
+- [🤖 AI Policy](#ai-policy)
 
 ## Requirements
 
@@ -880,6 +881,17 @@ Our contributors have made this project possible. Thank you!
 ## Contributing
 
 Contributions are welcome! If you have suggestions, improvements, or bug fixes, please submit a pull request. Let's make DebugSwift even more powerful together!
+
+### AI Policy
+
+AI is welcome as an assistant, not a replacement for engineering judgment. To protect DebugSwift's code quality, security, and maintainability:
+
+- **Disclose AI usage** explicitly in your pull request.
+- **Test your changes** thoroughly before opening a PR.
+- **Prioritize human intuition and reviewer feedback** over AI output.
+- **Own every line**—PRs that neglect code quality, security, or side effects will be rejected.
+
+Read the full policy in [AI_POLICY.md](AI_POLICY.md).
 
 ## Repo Activity
 
