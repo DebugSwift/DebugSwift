@@ -3,7 +3,7 @@ DebugSwift
 </h1>
 
 <p align="center">
-<img src="https://img.shields.io/badge/Platforms-iOS%2014.0+-blue.svg"/>
+<img src="https://img.shields.io/badge/Platforms-iOS%2013.0+-blue.svg"/>
 <img src="https://img.shields.io/github/v/release/DebugSwift/DebugSwift?style=flat&label=Swift%20Package%20Index&color=red"/>    
 <img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fswiftpackageindex.com%2Fapi%2Fpackages%2FDebugSwift%2FDebugSwift%2Fbadge%3Ftype%3Dswift-versions"/>
 <img src="https://img.shields.io/github/license/DebugSwift/DebugSwift?style=flat"/>
@@ -38,7 +38,7 @@ DebugSwift
 
 ## Requirements
 
-- **iOS 14.0+**
+- **iOS 13.0+**
 - **Swift 6.0+**
 - **Xcode 16.0+**
 
@@ -46,23 +46,35 @@ DebugSwift
 
 ### 🌐 Network Inspector
 - **HTTP Monitoring:** Capture all requests/responses with detailed logs and filtering
+- **WKWebView Monitoring:** Capture `WKWebView` requests and responses
 - **WebSocket Inspector:** Zero-config automatic monitoring of WebSocket connections and frames
+- **GraphQL Inspector:** Inspect GraphQL operations, variables, and responses
+- **HAR & cURL Export:** Export requests or sessions as HAR and cURL
 - **Request Limiting:** Set thresholds to monitor and control API usage
 - **Smart Content:** Automatic JSON formatting with syntax highlighting
 - **Encryption Support:** Automatic decryption of encrypted API responses with AES-256/128 and custom decryptors
 - **Response Modifier:** Mock or modify any API responses in real time. Adjust the response body and status based on URL or patterns, enable or disable rules individually, import/export configurations via CSV, body editor, and generate rules from live network traffic.
-- **Network Breakpoints (Beta):** Pause and edit live HTTP requests and responses (status code, headers, JSON body) with wildcard URL rules, a traffic-list toggle shortcut, and a minimizable countdown mini bar.
+- **Network Injection:** Inject request delays, network/HTTP errors, and offline mocks
 
 ### ⚡ Performance
 - **Real-time Metrics:** Monitor CPU, memory, and FPS in real-time
 - **Memory Leak Detection:** Automatic detection of leaked ViewControllers and Views
 - **Thread Checker:** Detect main thread violations with detailed stack traces
 - **Performance Widget:** Overlay displaying live performance stats
+- **Frame Drop Timeline:** Track FPS and frame-drop events
+- **Hangs / ANR Detection:** Detect main-thread stalls with backtraces
+- **Backtrace Capture:** Capture and inspect call stacks on demand
+- **Super Call Checker:** Detect `UIViewController` lifecycle overrides missing `super` calls
+- **Battery & Disk Monitoring:** Monitor battery usage, disk I/O, and storage
+- **Memory Warning Simulation:** Simulate memory pressure on demand
 
 ### 📱 App Tools
-- **Crash Reports:** Detailed crash analysis with screenshots and stack traces
-- **Console Logs:** Real-time console output monitoring and filtering
+- **Crash Reports:** Detailed crash analysis with screenshots, stack traces, and on-device symbolication
+- **Console Logs:** Real-time console output monitoring and filtering, including `OSLog` (iOS 15+)
 - **Device Info:** App version, build, device details, and more
+- **Loaded Libraries:** Inspect dynamic libraries loaded by the app
+- **Deep Links:** Test custom URL schemes and universal links
+- **Simulated Location:** Override device coordinates
 - **APNS Tokens:** Easy access and copying of push notification tokens
 - **Custom Actions:** Add your own debugging actions and info
 - **Event Timeline:** Unified stream of debug events, including your own analytics events
@@ -79,16 +91,30 @@ The report uses existing in-process buffers, up to 500 recent entries per stream
 - **Touch Indicators:** Visual feedback for touch interactions
 - **Animation Control:** Slow down animations for easier debugging
 - **View Borders:** Highlight view boundaries with colorization
-- **SwiftUI Render Tracking (Beta):** Automatically detect and visualize SwiftUI view re-renders with dedicated settings screen
+- **Dark Mode Toggle:** Toggle Dark Mode at runtime
+- **UI Measurements:** Measure on-screen spacing in points
+- **Color Palette Extractor:** Extract live UI colors and detect brand drift
 - **Documentation Recorder:** Record app interactions with annotated screenshots — taps shown as numbered circles, scrolls as arrows. Save, copy as grid, or share recordings
 
 ### 📁 Resources
 - **File Browser:** Navigate app sandbox and shared app group containers
-- **UserDefaults:** View and modify app preferences at runtime
+- **UserDefaults:** View, modify, diff, and undo app preferences at runtime
 - **Keychain:** Inspect keychain entries
-- **Database Browser:** SQLite and Realm database inspection
+- **HTTP Cookies:** Inspect stored HTTP cookies
+- **Database Browser:** SQLite, Realm, and `.store` database inspection
+- **Core Data Browser:** Browse Core Data entities and records
 - **Push Notifications:** Simulate push notifications with templates and test scenarios
 - **SwiftData Browser (iOS 17+):** Inspect registered SwiftData containers, browse models, inspect properties/relationships, edit values, and export JSON
+- **Secure Storage Audit:** Audit insecure storage practices
+
+### 🧪 Beta Features
+
+Opt-in via [`enableBetaFeatures`](#beta-features) in `setup()`:
+
+- **SwiftUI Render Tracking (`.swiftUIRenderTracking`):** Automatically detect and visualize SwiftUI view re-renders with dedicated settings screen
+- **Network Session History (`.networkSessionPersistence`):** Persist sessions in SQLite with HAR export and mock import
+- **Network Breakpoints (`.networkBreakpoints`):** Pause and edit live HTTP requests and responses (status code, headers, JSON body) with wildcard URL rules, a traffic-list toggle shortcut, and a minimizable countdown mini bar.
+- **Agent Debug Log (`.agentDebugLog`):** Export debug logs as NDJSON for AI agents
 
 ## Installation & Setup
 
@@ -136,6 +162,10 @@ Manual integration steps:
 1. Download and unzip the bundle.
 2. Link the appropriate `libDebugSwift-<device|simulator>.a` per SDK and add the matching `.swiftmodule` directory to **Swift Import Paths** (`SWIFT_INCLUDE_PATHS`), or repackage both slices into a standard `DebugSwift.xcframework` yourself.
 3. Be aware that prebuilt `.swiftmodule` bundles are compiler-version dependent: they may fail to load ("module was compiled with an incompatible version") when built with a different Xcode toolchain than the one used for the release. If that happens, fall back to Option 1 with a Git tag (source build), or SPM.
+
+### 🏗️ Bazel
+
+DebugSwift includes a root [`BUILD.bazel`](BUILD.bazel) defining the `//DebugSwift` `swift_library` target. Reference this repository with `http_archive` / `git_repository` and add `@debug_swift//:DebugSwift` to your target's `deps`.
 
 ### 🍎 Apple Silicon Support
 
@@ -414,11 +444,15 @@ func application(_ application: UIApplication, didFailToRegisterForRemoteNotific
 ### Network Filtering
 
 ```swift
-// Ignore specific URLs
-DebugSwift.Network.shared.ignoredURLs = ["https://analytics.com"]
+// Ignore specific URLs (supports exact URLs and `*` wildcards)
+DebugSwift.Network.shared.ignoredURLs = ["https://analytics.com", "https://*.tracker.com"]
 
 // Monitor only specific URLs
-DebugSwift.Network.shared.onlyURLs = ["https://api.myapp.com"]
+DebugSwift.Network.shared.onlyURLs = ["https://api.myapp.com/v1/*"]
+
+// Credential headers (e.g. Authorization, Cookie) are redacted in copied cURL by default
+DebugSwift.Network.shared.redactCurlCredentials = false
+```
 ```
 
 ### Network History Management
@@ -587,8 +621,10 @@ DebugSwift.Network.shared.registerCustomDecryptor(for: "api.myapp.com") { encryp
 
 ```swift
 debugSwift.setup(
-    hideFeatures: [.performance, .interface], // Hide specific tabs
-    disable: [.leaksDetector, .console]       // Disable specific monitoring
+    hideFeatures: [.performance, .interface], // .network, .performance, .interface, .resources, .app
+    disable: [.leaksDetector, .console]       // .network, .webSocket, .wkWebView, .location, .views,
+                                              // .crashManager, .leaksDetector, .console, .pushNotifications,
+                                              // .swiftUIRender, .orientationForwarding, .superCallDetector
 )
 ```
 
@@ -600,9 +636,21 @@ debugSwift.setup(
     enableBetaFeatures: [
         .swiftUIRenderTracking,      // Enable experimental SwiftUI render tracking
         .networkSessionPersistence,  // Enable experimental network session history
-        .networkBreakpoints          // Enable experimental live HTTP request/response breakpoints
+        .networkBreakpoints,         // Enable experimental live HTTP request/response breakpoints
+        .agentDebugLog               // Enable experimental NDJSON log export for AI agents
     ]
 )
+```
+
+### Core Data Browser
+
+```swift
+// Register a container, single context, or multiple labeled contexts
+DebugSwift.Resources.shared.configureCoreData(container: persistentContainer)
+// DebugSwift.Resources.shared.configureCoreData(contexts: ["Main": mainContext])
+
+// Optional: lock browser editing
+DebugSwift.Resources.shared.coreDataReadOnly = true
 ```
 
 ### SwiftData Browser (iOS 17+)
@@ -641,6 +689,23 @@ DebugSwift.Resources.shared.configureAppGroups([
 DebugSwift.Performance.shared.leakDetector.onDetect(detectionDelay: 1) { leakData in
     print("🔴 Memory leak detected: \(leakData.message)")
 }
+DebugSwift.Performance.shared.leakDetector.ignoredViewControllerClassNames = ["LegacyVC"]
+
+// Performance chart window (default: 120s)
+DebugSwift.Performance.Chart.setTimeWindow(minutes: 5)
+
+// Thread checker & missing super-call checker
+DebugSwift.Performance.ThreadChecker.enable()
+DebugSwift.Performance.SuperCallChecker.onDetect { violation in
+    print("⚠️ Missing super call: \(violation)")
+}
+
+// Programmatic backtrace capture (SE-0419)
+DebugSwift.Performance.Backtrace.capture(label: "Checkout")
+
+// Battery & disk write monitoring (call DiskWriteTracker.install() once at launch)
+DebugSwift.Performance.shared.isBatteryMonitoringEnabled = true
+DiskWriteTracker.install()
 ```
 
 The Performance screen and floating HUD show resident set size (RSS) by default.
@@ -655,6 +720,17 @@ chart and resets the peak and minimum. If the selected metric is unavailable,
 DebugSwift skips that sample. The Performance screen uses the same absolute
 usage bands for either metric (below 200 MB, 200 to below 500 MB, and 500 MB
 or more). These colors indicate measured usage, independently of system memory warnings.
+
+### Color Palette & UI Measurements
+
+```swift
+// Register brand colors for drift detection and extract the live palette
+DebugSwift.ColorPalette.brandColors = [.systemBlue, .systemGreen]
+let snapshot = DebugSwift.ColorPalette.extract()
+
+// Toggle the interactive UI spacing measurement overlay
+DebugSwift.Measurement.toggle()
+```
 
 ### Push Notification Simulation
 
@@ -706,11 +782,23 @@ DebugSwift.SwiftUIRender.shared.clearPersistentOverlays()
 ```swift
 debugSwift.setup(enableBetaFeatures: [.networkSessionPersistence])
 
-// Optional: change how many days sessions are kept and how often new requests are written to disk.
-DebugSwift.Network.configureSessionHistory(retentionDays: 14, batchSize: 1)
+// Optional: retention period, write batch size, and payload compression (.lzfse or .uncompressed)
+DebugSwift.Network.configureSessionHistory(
+    retentionDays: 14,
+    batchSize: 1,
+    compressionMethod: .lzfse
+)
 ```
 
-After enabled, the Session History menu appears in the top toolbar. DebugSwift shows all captured network sessions within the retention period(default: 7 days), and you can directly import a full session into Response Modifier rules to mock the complete API state from that session.
+After enabled, the Session History menu appears in the top toolbar. DebugSwift shows all captured network sessions within the retention period (default: 7 days), supports exporting sessions as HAR, and lets you import a full session into Response Modifier rules to mock the complete API state from that session.
+
+### Agent Debug Log (Beta)
+
+⚠️ **Beta Feature**: Streams network logs, crashes, console/stderr output, and debug events as NDJSON to `Documents/agent-debug.ndjson` (override with the `AGENT_DEBUG_LOG_PATH` environment variable) so AI agents can pull diagnostics from a simulator or device.
+
+```swift
+debugSwift.setup(enableBetaFeatures: [.agentDebugLog])
+```
 
 ### Network Breakpoints (Beta)
 
