@@ -15,8 +15,18 @@ final class NetworkInjectionManagerTests: XCTestCase {
     override func setUp() async throws {
         try await super.setUp()
         manager = NetworkInjectionManager.shared
-        
-        // Reset to default state
+
+        resetManagerState()
+    }
+
+    override func tearDown() {
+        // This singleton outlives the test class, so restore its mutable configs.
+        resetManagerState()
+        manager = nil
+        super.tearDown()
+    }
+
+    private func resetManagerState() {
         manager.setDelayConfig(RequestDelayConfig())
         manager.setFailureConfig(NetworkFailureConfig())
         manager.setRewriteConfig(ResponseBodyRewriteConfig())
