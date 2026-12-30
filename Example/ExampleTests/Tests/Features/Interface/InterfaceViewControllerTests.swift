@@ -1,5 +1,5 @@
-import XCTest
 @testable import DebugSwift
+import XCTest
 
 final class InterfaceViewControllerTests: XCTestCase {
     @MainActor
@@ -67,5 +67,32 @@ final class InterfaceViewControllerTests: XCTestCase {
         controller.viewWillAppear(false)
 
         XCTAssertNil(tableView.indexPathForSelectedRow)
+    }
+
+    @MainActor
+    func testScreenshotStudioIsAvailableAndOpensFromInspectionTools() {
+        let controller = InterfaceViewController()
+        let navigationController = UINavigationController(rootViewController: controller)
+        controller.loadViewIfNeeded()
+
+        guard let tableView = controller.view.subviews.compactMap({ $0 as? UITableView }).first else {
+            XCTFail("Interface settings table should be visible")
+            return
+        }
+
+        let section = 2
+        let row = controller.tableView(tableView, numberOfRowsInSection: section) - 1
+        let indexPath = IndexPath(row: row, section: section)
+        let cell = controller.tableView(tableView, cellForRowAt: indexPath)
+
+        XCTAssertEqual((cell as? InterfaceFeatureCell)?.titleLabel.text, "Screenshot Studio")
+        XCTAssertEqual(
+            (cell as? InterfaceFeatureCell)?.subtitleLabel.text,
+            "Style app captures and export polished screenshots."
+        )
+
+        controller.tableView(tableView, didSelectRowAt: indexPath)
+
+        XCTAssertTrue(navigationController.topViewController is ScreenshotStudioController)
     }
 }

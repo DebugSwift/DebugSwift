@@ -31,7 +31,7 @@ final class InterfaceViewController: BaseController, MainFeatureType {
             case .appearance:
                 return [.darkMode]
             case .inspectionTools:
-                return [.measurement, .swiftUIRenderSettings, .docRecorder, .colorPalette]
+                return [.measurement, .swiftUIRenderSettings, .docRecorder, .colorPalette, .screenshotStudio]
             }
         }
     }
@@ -63,7 +63,7 @@ final class InterfaceViewController: BaseController, MainFeatureType {
         setupTabBar()
         setupNotifications()
     }
-    
+
     deinit {
         NotificationCenter.default.removeObserver(self)
     }
@@ -78,7 +78,7 @@ final class InterfaceViewController: BaseController, MainFeatureType {
         guard let selectedIndexPath = tableView.indexPathForSelectedRow else { return }
         tableView.deselectRow(at: selectedIndexPath, animated: animated)
     }
-    
+
     private func setupNotifications() {
         NotificationCenter.default.addObserver(
             self,
@@ -87,7 +87,7 @@ final class InterfaceViewController: BaseController, MainFeatureType {
             object: nil
         )
     }
-    
+
     @objc private func measurementStateChanged() {
         DispatchQueue.main.async { [weak self] in
             self?.tableView.reloadData()
@@ -198,6 +198,8 @@ extension InterfaceViewController: UITableViewDataSource, UITableViewDelegate {
             controller = DocRecorderPanelController()
         case .colorPalette:
             controller = ColorPaletteController()
+        case .screenshotStudio:
+            controller = ScreenshotStudioController()
         default:
             break
         }
@@ -222,18 +224,17 @@ extension InterfaceViewController: DebugSwiftFeatureCardCellDelegate {
 
         case .darkMode:
             UserInterfaceToolkit.shared.darkModeEnabled = isOn
-            
+
         case .measurement:
             if isOn {
                 DebugSwift.Measurement.activate()
             } else {
                 DebugSwift.Measurement.deactivate()
             }
-            
+
         default: break
         }
     }
-
 }
 
 extension InterfaceViewController {
@@ -248,6 +249,7 @@ extension InterfaceViewController {
         case swiftUIRenderSettings
         case docRecorder
         case colorPalette
+        case screenshotStudio
 
         var title: String? {
             switch self {
@@ -269,6 +271,8 @@ extension InterfaceViewController {
                 return "Documentation Recorder"
             case .colorPalette:
                 return "Color palette extractor"
+            case .screenshotStudio:
+                return "Screenshot Studio"
             }
         }
 
@@ -276,10 +280,8 @@ extension InterfaceViewController {
             switch self {
             case .colorize:
                 return UserInterfaceToolkit.colorizedViewBordersEnabled
-
             case .animations:
                 return UserInterfaceToolkit.shared.slowAnimationsEnabled
-
             case .touches:
                 return UserInterfaceToolkit.shared.showingTouchesEnabled
             case .darkMode:
@@ -311,6 +313,8 @@ extension InterfaceViewController {
                 return "Capture screens and interactions."
             case .colorPalette:
                 return "Extract colors from the UI."
+            case .screenshotStudio:
+                return "Style app captures and export polished screenshots."
             }
         }
 
@@ -318,7 +322,7 @@ extension InterfaceViewController {
             switch self {
             case .colorize, .animations, .touches, .darkMode, .measurement:
                 return true
-            case .grid, .swiftUIRenderSettings, .docRecorder, .colorPalette:
+            case .grid, .swiftUIRenderSettings, .docRecorder, .colorPalette, .screenshotStudio:
                 return false
             }
         }
@@ -334,6 +338,7 @@ extension InterfaceViewController {
             case .swiftUIRenderSettings: return "arrow.triangle.2.circlepath"
             case .docRecorder: return "record.circle"
             case .colorPalette: return "eyedropper"
+            case .screenshotStudio: return "rectangle.on.rectangle.angled"
             }
         }
 
@@ -348,6 +353,7 @@ extension InterfaceViewController {
             case .swiftUIRenderSettings: return .systemPurple
             case .docRecorder: return .systemPink
             case .colorPalette: return .systemTeal
+            case .screenshotStudio: return .systemOrange
             }
         }
 
@@ -356,11 +362,11 @@ extension InterfaceViewController {
             if DebugSwift.App.shared.disableMethods.contains(.views) {
                 cases.removeAll(where: { $0 == .colorize || $0 == .touches })
             }
-            
+
             if DebugSwift.App.shared.disableMethods.contains(.swiftUIRender) {
                 cases.removeAll(where: { $0 == .swiftUIRenderSettings })
             }
-            
+
             // Hide SwiftUI render tracking if beta features are not enabled
             if !FeatureHandling.enabledBetaFeatures.contains(.swiftUIRenderTracking) {
                 cases.removeAll(where: { $0 == .swiftUIRenderSettings })
