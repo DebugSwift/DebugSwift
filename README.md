@@ -53,7 +53,7 @@
 
 - [🚀 Features](#features)
 - [🛠 Installation & Setup](#installation--setup)
-- [🔧 Troubleshooting](#troubleshooting)
+- [🔧 Troubleshooting](#-troubleshooting)
 - [📝 Examples](#examples)
 - [🔧 Configuration](#configuration)
 - [🤖 AI Policy](#ai-policy)
