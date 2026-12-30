@@ -24,6 +24,10 @@ enum URLQueryPatternMatchStrategy {
 }
 
 extension String {
+    var containsURLWildcard: Bool {
+        contains("*") || contains("?")
+    }
+
     /// Checks if the string matches a wildcard pattern with optional strategies for matching and case sensitivity.
     func matches(
         wildcardPattern pattern: String,
@@ -128,6 +132,25 @@ extension URL {
         }
     }
     
+    func matchesStrictURLRule(
+        _ pattern: String,
+        lowercasedURL: String? = nil,
+        isExact: Bool? = nil
+    ) -> Bool {
+        let trimmedPattern = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedPattern.isEmpty else { return false }
+
+        let useExactMatch = isExact ?? !trimmedPattern.containsURLWildcard
+        if useExactMatch {
+            return (lowercasedURL ?? absoluteString.lowercased()) == trimmedPattern.lowercased()
+        }
+        return matches(
+            wildcardPattern: trimmedPattern,
+            strategy: .full,
+            queryStrategy: .exact
+        )
+    }
+
     // Helper to get the absolute string without query and fragment for matching the base pattern
     private var absoluteStringWithoutQueryAndFragment: String {
         guard var components = URLComponents(url: self, resolvingAgainstBaseURL: false) else {

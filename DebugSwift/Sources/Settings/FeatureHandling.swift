@@ -168,5 +168,9 @@ enum FeatureHandling {
         } else {
             NetworkSessionPersistenceManager.shared.disable()
         }
+
+        NetworkBreakpointManager.shared.setBetaEnabled(
+            betaFeatures.contains(.networkBreakpoints)
+        )
     }
 }

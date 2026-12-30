@@ -101,11 +101,21 @@ final class HeroHeaderView: UIView {
         onMasterToggleChanged?(masterSwitch.isOn)
     }
     
-    func configure(isEnabled: Bool) {
+    func configure(
+        isEnabled: Bool,
+        title: String? = nil,
+        description: String? = nil,
+        icon: UIImage? = nil,
+        accentColor: UIColor = .systemGreen
+    ) {
+        if let title { titleLabel.text = title }
+        if let description { descriptionLabel.text = description }
+        if let icon { iconImageView.image = icon }
+
         masterSwitch.isOn = isEnabled
         if isEnabled {
-            cardContainer.layer.borderColor = UIColor.systemGreen.cgColor
-            iconContainer.backgroundColor = .systemGreen
+            cardContainer.layer.borderColor = accentColor.cgColor
+            iconContainer.backgroundColor = accentColor
         } else {
             cardContainer.layer.borderColor = UIColor(white: 0.18, alpha: 1.0).cgColor
             iconContainer.backgroundColor = .systemGray

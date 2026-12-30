@@ -321,11 +321,7 @@ public struct ResponseBodyRewriteConfig: Sendable {
         
         return rules.first { rule in
             guard rule.isEnabled else { return false }
-            return url.matches(
-                wildcardPattern: rule.urlPattern,
-                strategy: .full,
-                queryStrategy: .exact
-            )
+            return url.matchesStrictURLRule(rule.urlPattern)
         }
     }
 }

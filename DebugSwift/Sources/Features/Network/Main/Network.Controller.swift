@@ -53,6 +53,26 @@ final class NetworkViewController: BaseController, MainFeatureType {
         return searchController
     }()
 
+    private let httpHeaderStackView: UIStackView = {
+        let stack = UIStackView()
+        stack.axis = .horizontal
+        stack.alignment = .center
+        stack.spacing = 8
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        return stack
+    }()
+
+    private let breakpointToggleButton: UIButton = {
+        let button = UIButton(type: .custom)
+        button.backgroundColor = DebugSwiftTheme.Colors.interactiveSurface
+        button.layer.cornerRadius = DebugSwiftTheme.Radius.medium
+        button.layer.cornerCurve = .continuous
+        button.accessibilityLabel = "Network breakpoints"
+        button.accessibilityIdentifier = "DebugSwift.networkBreakpointsToggle"
+        button.translatesAutoresizingMaskIntoConstraints = false
+        return button
+    }()
+
     // Advanced filtering
     private let filterButton: UIButton = {
         let button = UIButton(type: .system)
@@ -60,6 +80,7 @@ final class NetworkViewController: BaseController, MainFeatureType {
         button.tintColor = .systemBlue
         button.backgroundColor = DebugSwiftTheme.Colors.interactiveSurface
         button.layer.cornerRadius = DebugSwiftTheme.Radius.medium
+        button.layer.cornerCurve = .continuous
         button.accessibilityLabel = "Filter network requests"
         button.accessibilityHint = "Opens request filtering options"
         button.accessibilityIdentifier = "DebugSwift.networkFilter"
@@ -87,10 +108,9 @@ final class NetworkViewController: BaseController, MainFeatureType {
     override func viewDidLoad() {
         super.viewDidLoad()
         setupSegmentedControl()
-        setupHTTPStatsView()
+        setupHTTPHeaderBar()
         setupTableView()
         setupSearchBar()
-        setupFilterButton()
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -99,6 +119,7 @@ final class NetworkViewController: BaseController, MainFeatureType {
         addNavigationButtons()
         startStatsTimer()
         updateFilterButtonAppearance()
+        updateBreakpointToggleAppearance()
     }
     
 
@@ -183,17 +204,6 @@ final class NetworkViewController: BaseController, MainFeatureType {
         }
     }
     
-    private func setupHTTPStatsView() {
-        view.addSubview(statsHeaderView)
-        
-        NSLayoutConstraint.activate([
-            statsHeaderView.topAnchor.constraint(equalTo: segmentedControl.bottomAnchor, constant: 8),
-            statsHeaderView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-            statsHeaderView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -68),
-            statsHeaderView.heightAnchor.constraint(greaterThanOrEqualToConstant: 58)
-        ])
-    }
-    
     private func updateHTTPStatistics() {
         // Skip statistics update if not visible or not needed
         guard currentMode == .http || currentMode == .webview else { return }
@@ -264,19 +274,106 @@ final class NetworkViewController: BaseController, MainFeatureType {
         statsUpdateTimer = nil
     }
     
-    // MARK: - Advanced Filtering
-    
-    private func setupFilterButton() {
-        view.addSubview(filterButton)
+    // MARK: - HTTP Header Bar
+
+    private func setupHTTPHeaderBar() {
+        view.addSubview(httpHeaderStackView)
+        httpHeaderStackView.addArrangedSubview(breakpointToggleButton)
+        httpHeaderStackView.addArrangedSubview(statsHeaderView)
+        httpHeaderStackView.addArrangedSubview(filterButton)
+
+        breakpointToggleButton.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        breakpointToggleButton.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        filterButton.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        filterButton.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        statsHeaderView.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        statsHeaderView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        breakpointToggleButton.addTarget(self, action: #selector(toggleNetworkBreakpoints), for: .touchUpInside)
         filterButton.addTarget(self, action: #selector(showFilterOptions), for: .touchUpInside)
-        
+
+        if #available(iOS 14.0, *) {
+            breakpointToggleButton.accessibilityHint = "Toggles network breakpoints on or off. Long press to manage breakpoint rules."
+            breakpointToggleButton.showsMenuAsPrimaryAction = false
+            breakpointToggleButton.menu = UIMenu(children: [
+                UIAction(
+                    title: "Manage Breakpoints",
+                    image: UIImage(systemName: "slider.horizontal.3")
+                ) { [weak self] _ in
+                    self?.showNetworkBreakpointSettings()
+                }
+            ])
+        } else {
+            breakpointToggleButton.accessibilityHint = "Toggles network breakpoints on or off"
+        }
+
+        // Priority 999 avoids UISV-hiding constraint conflicts when a button is hidden in WebView mode or when beta is off.
+        let buttonSize: CGFloat = 44
+        let breakpointWidth = breakpointToggleButton.widthAnchor.constraint(equalToConstant: buttonSize)
+        breakpointWidth.priority = UILayoutPriority(999)
+        let breakpointHeight = breakpointToggleButton.heightAnchor.constraint(equalToConstant: buttonSize)
+        breakpointHeight.priority = UILayoutPriority(999)
+        let filterWidth = filterButton.widthAnchor.constraint(equalToConstant: buttonSize)
+        filterWidth.priority = UILayoutPriority(999)
+        let filterHeight = filterButton.heightAnchor.constraint(equalToConstant: buttonSize)
+        filterHeight.priority = UILayoutPriority(999)
+
         NSLayoutConstraint.activate([
-            filterButton.leadingAnchor.constraint(equalTo: statsHeaderView.trailingAnchor, constant: 8),
-            filterButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-            filterButton.centerYAnchor.constraint(equalTo: statsHeaderView.centerYAnchor),
-            filterButton.widthAnchor.constraint(equalToConstant: 44),
-            filterButton.heightAnchor.constraint(equalToConstant: 44)
+            httpHeaderStackView.topAnchor.constraint(equalTo: segmentedControl.bottomAnchor, constant: 8),
+            httpHeaderStackView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+            httpHeaderStackView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            statsHeaderView.heightAnchor.constraint(greaterThanOrEqualToConstant: 58),
+            breakpointWidth,
+            breakpointHeight,
+            filterWidth,
+            filterHeight
         ])
+
+        updateBreakpointToggleAppearance()
+    }
+
+    @objc private func toggleNetworkBreakpoints() {
+        let state = NetworkBreakpointListState.shared
+        guard state.isBetaEnabled else { return }
+        state.isGlobalEnabled.toggle()
+        UISelectionFeedbackGenerator().selectionChanged()
+        updateBreakpointToggleAppearance(animated: true)
+        addNavigationButtons()
+        tableView.reloadData()
+    }
+
+    private func showNetworkBreakpointSettings() {
+        guard NetworkBreakpointListState.shared.isBetaEnabled else { return }
+        let controller = NetworkDebugSettingsController()
+        navigationController?.pushViewController(controller, animated: true)
+    }
+
+    private func updateBreakpointToggleAppearance(animated: Bool = false) {
+        let state = NetworkBreakpointListState.shared
+        let isBetaEnabled = state.isBetaEnabled
+        breakpointToggleButton.isHidden = currentMode != .http || !isBetaEnabled
+        guard isBetaEnabled else { return }
+
+        let isEnabled = state.isGlobalEnabled
+        let applyAppearance = {
+            let iconState: BreakpointRibbonState = isEnabled ? .active : .none
+            self.breakpointToggleButton.setImage(iconState.iconImage(), for: .normal)
+            self.breakpointToggleButton.isSelected = isEnabled
+            self.breakpointToggleButton.backgroundColor = isEnabled
+                ? DebugSwiftTheme.Colors.accent.withAlphaComponent(0.22)
+                : DebugSwiftTheme.Colors.interactiveSurface
+            self.breakpointToggleButton.layer.borderWidth = isEnabled ? 1 : 0
+            self.breakpointToggleButton.layer.borderColor = isEnabled
+                ? DebugSwiftTheme.Colors.accent.withAlphaComponent(0.45).cgColor
+                : nil
+            self.breakpointToggleButton.accessibilityValue = isEnabled ? "Enabled" : "Disabled"
+        }
+
+        if animated && !UIAccessibility.isReduceMotionEnabled {
+            UIView.animate(withDuration: 0.2, animations: applyAppearance)
+        } else {
+            applyAppearance()
+        }
     }
     
     @objc private func showFilterOptions() {
@@ -351,15 +448,26 @@ final class NetworkViewController: BaseController, MainFeatureType {
     
     private func updateVisibilityForMode() {
         let showsHTTPControls = currentMode != .websocket
-        statsHeaderView.isHidden = !showsHTTPControls
-        filterButton.isHidden = !showsHTTPControls
+        let showsBreakpoints = currentMode == .http && NetworkBreakpointListState.shared.isBetaEnabled
+        httpHeaderStackView.isHidden = !showsHTTPControls
+        breakpointToggleButton.isHidden = !showsBreakpoints
 
         tableTopToStatsConstraint?.isActive = showsHTTPControls
         tableTopToSegmentConstraint?.isActive = !showsHTTPControls
 
-        UIView.animate(withDuration: 0.3) {
+        let duration = UIAccessibility.isReduceMotionEnabled ? 0.0 : 0.3
+        UIView.animate(withDuration: duration) {
             self.view.layoutIfNeeded()
         }
+    }
+
+    private func endpointBreakpointPattern(for model: HttpModel) -> String {
+        model.url?.absoluteString.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+
+    private func endpointBreakpointMethod(for model: HttpModel) -> HTTPMethod? {
+        guard let raw = model.method?.uppercased() else { return nil }
+        return HTTPMethod(rawValue: raw)
     }
     
     private func updateSearchPlaceholder() {
@@ -596,7 +704,8 @@ final class NetworkViewController: BaseController, MainFeatureType {
         let injectionManager = NetworkInjectionManager.shared
         let isInjectionActive = injectionManager.getDelayConfig().isEnabled ||
             injectionManager.getFailureConfig().isEnabled ||
-            injectionManager.getRewriteConfig().isEnabled
+            injectionManager.getRewriteConfig().isEnabled ||
+            NetworkBreakpointListState.shared.isGlobalEnabled
         let isDecryptionEnabled = DebugSwift.Network.shared.isDecryptionEnabled
         let isThresholdActive = NetworkThresholdTracker.shared.getConfig().isEnabled
 
@@ -835,7 +944,7 @@ extension NetworkViewController: UITableViewDelegate, UITableViewDataSource {
 
         // Configure constraints for the tableView - account for segmented control and stats
         let statsConstraint = tableView.topAnchor.constraint(
-            equalTo: statsHeaderView.bottomAnchor,
+            equalTo: httpHeaderStackView.bottomAnchor,
             constant: 8
         )
         let segmentedConstraint = tableView.topAnchor.constraint(
@@ -924,7 +1033,23 @@ extension NetworkViewController: UITableViewDelegate, UITableViewDataSource {
                 withIdentifier: "NetworkCell",
                 for: indexPath
             ) as! NetworkTableViewCell
-            cell.setup(viewModel.models[indexPath.row])
+            let model = viewModel.models[indexPath.row]
+            cell.setup(model)
+            let breakpointState = NetworkBreakpointListState.shared
+            if currentMode == .http, breakpointState.isGlobalEnabled {
+                let pattern = endpointBreakpointPattern(for: model)
+                let method = endpointBreakpointMethod(for: model)
+                let url = model.url
+                cell.configureBreakpoint(
+                    visible: true,
+                    state: breakpointState.ribbonState(url: url, fallbackPattern: pattern, method: method)
+                ) { [weak self] in
+                    breakpointState.toggleRule(url: url, fallbackPattern: pattern, method: method)
+                    self?.tableView.reloadData()
+                }
+            } else {
+                cell.configureBreakpoint(visible: false, state: .none)
+            }
             return cell
             
         case .websocket:

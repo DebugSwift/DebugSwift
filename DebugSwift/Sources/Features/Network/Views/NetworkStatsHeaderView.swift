@@ -65,6 +65,8 @@ final class NetworkStatsHeaderView: UIView {
                 color: DebugSwiftTheme.Colors.secondaryText
             )
             titleLabel.textAlignment = .center
+            titleLabel.adjustsFontSizeToFitWidth = true
+            titleLabel.minimumScaleFactor = 0.8
             titleLabel.isAccessibilityElement = false
 
             DebugSwiftTheme.apply(to: metric.valueLabel, textStyle: .callout, color: metric.color)
@@ -73,6 +75,7 @@ final class NetworkStatsHeaderView: UIView {
             )
             metric.valueLabel.textAlignment = .center
             metric.valueLabel.adjustsFontForContentSizeCategory = true
+            metric.valueLabel.adjustsFontSizeToFitWidth = true
             metric.valueLabel.minimumScaleFactor = 0.75
             metric.valueLabel.accessibilityLabel = metric.title
 

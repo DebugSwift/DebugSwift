@@ -28,7 +28,7 @@ final class NetworkInjectionManager: @unchecked Sendable {
         _rewriteConfig.isEnabled = shouldAutoEnableRewriteOnRun()
         _rewriteConfig.rules = loadPersistedRewriteRules().map { rule in
             var normalizedRule = rule
-            normalizedRule.matchType = rule.urlPattern.contains("*") || rule.urlPattern.contains("?") ? .wildcard : .exact
+            normalizedRule.matchType = rule.urlPattern.containsURLWildcard ? .wildcard : .exact
             return normalizedRule
         }
         _rewriteRulesSnapshot = _rewriteConfig.rules
@@ -221,15 +221,10 @@ final class NetworkInjectionManager: @unchecked Sendable {
             return false
         }
 
-        switch rule.matchType {
-        case .exact:
-            return requestURLLowercased == rule.urlPattern.lowercased()
-        case .wildcard:
-            return requestURL.matches(
-                wildcardPattern: rule.urlPattern,
-                strategy: .full,
-                queryStrategy: .exact
-            )
-        }
+        return requestURL.matchesStrictURLRule(
+            rule.urlPattern,
+            lowercasedURL: requestURLLowercased,
+            isExact: rule.matchType == .exact
+        )
     }
 }
