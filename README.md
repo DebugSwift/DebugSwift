@@ -78,12 +78,7 @@ DebugSwift
 - **APNS Tokens:** Easy access and copying of push notification tokens
 - **Custom Actions:** Add your own debugging actions and info
 - **Event Timeline:** Unified stream of debug events, including your own analytics events
-
-#### Share Diagnostics
-
-Open **App → Share Diagnostics**, select sections, preview the report and use the system share button. The ZIP contains the reviewed report and, only when requested, a screenshot of the host window. Only share data from a test device that you have permission to disclose. Review free text for secrets. Filtering cannot guarantee their absence.
-
-The report uses existing in-process buffers, up to 500 recent entries per stream, a 128 KiB text budget per section and up to five recent crash summaries. Disabled capture sources and hidden tabs are respected. OSLog must be enabled to collect entries. Request summaries omit paths, query strings, headers and bodies. Saved sessions (up to 500 recent requests across sessions) and SwiftData record counts are optional. No database or raw agent file is attached. For individual requests use the existing Network HAR export. The system activity controller owns destination selection. Dismissing it removes the temporary archive.
+- **Share Diagnostics:** Preview and share a diagnostics ZIP report with optional screenshot
 
 ### 🎨 Interface Tools
 - **Grid Overlay:** Visual alignment grid with customizable colors and opacity
@@ -438,6 +433,14 @@ func application(_ application: UIApplication, didFailToRegisterForRemoteNotific
     // Your existing error handling code
 }
 ```
+
+### Share Diagnostics
+
+Open **App → Share Diagnostics** (top-right share button), select sections, preview the report, and export via the system share sheet.
+
+- **Contents & Limits:** Uses existing in-process buffers (up to 500 entries per stream, 128 KiB per section, and 5 recent crash summaries). Saved network sessions (up to 500 requests), SwiftData record counts, and a host-window screenshot are optional.
+- **Privacy & Redaction:** Respects disabled capture sources and hidden tabs (`OSLog` must be enabled to include system logs). Request summaries omit paths, query strings, headers, and bodies, and no raw database or agent log files are attached (use Network HAR export for full request details).
+- **Safety:** Only share data from authorized test devices and review free text for secrets before sharing, as filtering cannot guarantee their absence. The temporary ZIP archive is removed when the share sheet is dismissed.
 
 ## Configuration
 
