@@ -520,64 +520,21 @@ final class NetworkViewController: BaseController, MainFeatureType {
         }
     }
 
+    private struct NetworkMenuOption {
+        let title: String
+        let symbol: UIImage?
+        let isActive: Bool
+        let activeColor: UIColor?
+        let handler: () -> Void
+    }
+
     private func addNavigationButtons() {
         var rightBarButtons: [UIBarButtonItem] = []
         
         switch currentMode {
         case .http, .webview:
-            if currentMode == .http,
-               NetworkSessionPersistenceManager.isPersistenceEnabledPreference {
-                let historyButton = UIBarButtonItem(
-                    image: UIImage(systemName: "clock.arrow.circlepath") ?? UIImage(systemName: "clock"),
-                    style: .plain,
-                    target: self,
-                    action: #selector(showSessionHistory)
-                )
-                historyButton.tintColor = .systemBlue
-                historyButton.accessibilityLabel = "Session history"
-                rightBarButtons.append(historyButton)
-            }
+            rightBarButtons.append(makeNetworkMoreBarButton())
 
-            // Add network injection settings button
-            let injectionButton = UIBarButtonItem(
-                image: injectionSymbolImage(),
-                style: .plain,
-                target: self,
-                action: #selector(showNetworkInjectionSettings)
-            )
-            let injectionManager = NetworkInjectionManager.shared
-            let isInjectionActive = injectionManager.getDelayConfig().isEnabled || 
-                                    injectionManager.getFailureConfig().isEnabled ||
-                                    injectionManager.getRewriteConfig().isEnabled
-            injectionButton.tintColor = isInjectionActive ? .systemOrange : .systemGray
-            injectionButton.accessibilityLabel = "Network injection settings"
-            rightBarButtons.append(injectionButton)
-            
-            // Add encryption toggle button
-            let encryptionButton = UIBarButtonItem(
-                image: UIImage(systemName: DebugSwift.Network.shared.isDecryptionEnabled ? "lock.open" : "lock"),
-                style: .plain,
-                target: self,
-                action: #selector(toggleEncryptionDecryption)
-            )
-            encryptionButton.tintColor = DebugSwift.Network.shared.isDecryptionEnabled ? .systemGreen : .systemGray
-            encryptionButton.accessibilityLabel = DebugSwift.Network.shared.isDecryptionEnabled
-                ? "Disable response decryption"
-                : "Enable response decryption"
-            rightBarButtons.append(encryptionButton)
-            
-            // Add threshold button
-            let thresholdButton = UIBarButtonItem(
-                image: UIImage(systemName: "speedometer"),
-                style: .plain,
-                target: self,
-                action: #selector(showRequestThreshold)
-            )
-            thresholdButton.tintColor = .systemBlue
-            thresholdButton.accessibilityLabel = "Request threshold settings"
-            rightBarButtons.append(thresholdButton)
-            
-            // Add delete button if there are models
             if !viewModel.models.isEmpty {
                 let deleteButton = UIBarButtonItem(
                     image: UIImage(systemName: "trash.circle"),
@@ -619,6 +576,109 @@ final class NetworkViewController: BaseController, MainFeatureType {
         navigationItem.rightBarButtonItems = rightBarButtons
     }
 
+    private func networkOptionSections() -> [[NetworkMenuOption]] {
+        var sections: [[NetworkMenuOption]] = []
+
+        if currentMode == .http,
+           NetworkSessionPersistenceManager.isPersistenceEnabledPreference {
+            sections.append([
+                NetworkMenuOption(
+                    title: "Session History",
+                    symbol: UIImage(systemName: "clock.arrow.circlepath") ?? UIImage(systemName: "clock"),
+                    isActive: false,
+                    activeColor: nil
+                ) { [weak self] in
+                    self?.showSessionHistory()
+                }
+            ])
+        }
+
+        let injectionManager = NetworkInjectionManager.shared
+        let isInjectionActive = injectionManager.getDelayConfig().isEnabled ||
+            injectionManager.getFailureConfig().isEnabled ||
+            injectionManager.getRewriteConfig().isEnabled
+        let isDecryptionEnabled = DebugSwift.Network.shared.isDecryptionEnabled
+        let isThresholdActive = NetworkThresholdTracker.shared.getConfig().isEnabled
+
+        sections.append([
+            NetworkMenuOption(
+                title: "Network Injection",
+                symbol: injectionSymbolImage(),
+                isActive: isInjectionActive,
+                activeColor: .systemOrange
+            ) { [weak self] in
+                self?.showNetworkInjectionSettings()
+            },
+            NetworkMenuOption(
+                title: "Response Decryption",
+                symbol: UIImage(systemName: isDecryptionEnabled ? "lock.open" : "lock"),
+                isActive: isDecryptionEnabled,
+                activeColor: .systemGreen
+            ) { [weak self] in
+                self?.toggleEncryptionDecryption()
+            },
+            NetworkMenuOption(
+                title: "Request Threshold",
+                symbol: UIImage(systemName: "speedometer"),
+                isActive: isThresholdActive,
+                activeColor: .systemBlue
+            ) { [weak self] in
+                self?.showRequestThreshold()
+            }
+        ])
+
+        return sections
+    }
+
+    private func makeNetworkMoreBarButton() -> UIBarButtonItem {
+        let sections = networkOptionSections()
+        let moreButton: UIBarButtonItem
+
+        if #available(iOS 14.0, *) {
+            let children: [UIMenuElement] = sections.map { section in
+                let actions = section.map { option in
+                    UIAction(
+                        title: option.title,
+                        image: option.symbol,
+                        state: option.isActive ? .on : .off
+                    ) { _ in
+                        option.handler()
+                    }
+                }
+                return UIMenu(options: .displayInline, children: actions)
+            }
+            moreButton = UIBarButtonItem(
+                image: UIImage(systemName: "ellipsis.circle"),
+                menu: UIMenu(children: children)
+            )
+        } else {
+            moreButton = CustomBarButtonItem(
+                image: UIImage(systemName: "ellipsis.circle")
+            ) { [weak self] sender in
+                self?.presentNetworkOptionsSheet(from: sender)
+            }
+        }
+
+        moreButton.accessibilityLabel = "Network options"
+        moreButton.tintColor = sections.joined().first(where: \.isActive)?.activeColor
+        return moreButton
+    }
+
+    private func presentNetworkOptionsSheet(from sender: UIBarButtonItem) {
+        guard presentedViewController == nil else { return }
+
+        let sheet = UIAlertController(title: "Network", message: nil, preferredStyle: .actionSheet)
+        for option in networkOptionSections().joined() {
+            let title = (option.isActive ? "✓ " : "") + option.title
+            sheet.addAction(UIAlertAction(title: title, style: .default) { _ in
+                option.handler()
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        sheet.popoverPresentationController?.barButtonItem = sender
+        present(sheet, animated: true)
+    }
+
     private func injectionSymbolImage() -> UIImage? {
         if #available(iOS 16.0, *) {
             return UIImage(systemName: "syringe")
@@ -650,6 +710,7 @@ final class NetworkViewController: BaseController, MainFeatureType {
     private func clearAction() {
         viewModel.handleClearAction(for: currentMode)
         reloadTableView()
+        addNavigationButtons()
     }
 
     @objc private func showRequestThreshold() {
