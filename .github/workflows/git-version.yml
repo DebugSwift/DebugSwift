@@ -377,71 +377,32 @@ jobs:
         echo "📦 Final package contents:"
         unzip -l XCFramework/DebugSwift-StaticLibraries.zip | head -30
 
-    - name: Generate Release Notes
-      id: generate_notes
-      run: |
-        echo "📝 Generating release notes from closed PRs..."
-        
-        # Get the last release tag (excluding RCs)
-        LAST_RELEASE=$(git tag -l | grep -v "rc-" | grep -E "^[0-9]+\.[0-9]+\.[0-9]+$" | sort -V | tail -1)
-        
-        if [ -z "$LAST_RELEASE" ]; then
-          echo "No previous release found, using first commit"
-          LAST_RELEASE=$(git rev-list --max-parents=0 HEAD)
-        fi
-        
-        echo "Getting PRs merged since: $LAST_RELEASE"
-        
-        # Get merged PRs since last release
-        PR_LIST=$(gh pr list --state merged --base main --limit 100 --json number,title,mergedAt,author | \
-          jq -r --arg since "$(git log -1 --format=%aI $LAST_RELEASE 2>/dev/null || echo '2000-01-01')" \
-          '[.[] | select(.mergedAt >= $since)] | 
-          map("- " + .title + " (#" + (.number|tostring) + ") by @" + .author.login) | 
-          join("\n")')
-        
-        if [ -z "$PR_LIST" ]; then
-          PR_LIST="- No PRs merged since last release"
-        fi
-        
-        echo "PR_LIST<<EOF" >> $GITHUB_OUTPUT
-        echo "$PR_LIST" >> $GITHUB_OUTPUT
-        echo "EOF" >> $GITHUB_OUTPUT
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
     - name: Create GitHub Release
-      id: create_release
-      uses: actions/create-release@v1
       env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      with:
-        tag_name: ${{ needs.tag.outputs.rc_tag }}
-        release_name: Release ${{ needs.tag.outputs.rc_tag }}
-        body: |
-          🚀 **Release ${{ needs.tag.outputs.rc_tag }}**
-          
-          **What's New:**
-          ${{ steps.generate_notes.outputs.PR_LIST }}
-
-          **Version Details:**
-          - RC Tag: ${{ needs.tag.outputs.rc_tag }}
-          - This is a release candidate. A final release will be created manually when ready.
-        draft: false
-        prerelease: true
-
-    - name: Upload Static Libraries Package to Release
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        RC_TAG: ${{ needs.tag.outputs.rc_tag }}
       run: |
-        # Upload the static libraries package
-        if [ -f "XCFramework/DebugSwift-StaticLibraries.zip" ]; then
-          echo "📦 Uploading DebugSwift Static Libraries package..."
-          gh release upload "${{ needs.tag.outputs.rc_tag }}" \
-            "XCFramework/DebugSwift-StaticLibraries.zip" \
-            --clobber
-          echo "✅ Static Libraries package uploaded successfully!"
-        else
+        ASSET_PATH="XCFramework/DebugSwift-StaticLibraries.zip"
+        if [ ! -f "$ASSET_PATH" ]; then
           echo "❌ Static Libraries package not found"
           ls -la XCFramework/
           exit 1
         fi
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+        PREV_TAG=$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq '.tag_name' 2>/dev/null || echo "")
+        RC_HEADER=$(printf '🚀 **Release %s**\n\n> This is a release candidate. A final release will be created manually when ready.' "$RC_TAG")
+
+        ARGS=(
+          "$RC_TAG"
+          "$ASSET_PATH"
+          --title "Release ${RC_TAG}"
+          --prerelease
+          --generate-notes
+          --notes "$RC_HEADER"
+        )
+
+        if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "$RC_TAG" ]; then
+          ARGS+=(--notes-start-tag "$PREV_TAG")
+        fi
+
+        gh release create "${ARGS[@]}"
