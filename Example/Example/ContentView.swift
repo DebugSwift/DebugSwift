@@ -117,6 +117,17 @@ struct ContentView: View {
                     .padding(.vertical, 4)
                 }
 
+                NavigationLink(destination: CrashDemoView()) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Crash Reporting Demo")
+                            .font(.headline)
+                        Text("Trigger NSException and POSIX signal crashes")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    .padding(.vertical, 4)
+                }
+
                 NavigationLink(destination: AnalyticsEventsDemoView()) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Analytics Events Demo")
