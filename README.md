@@ -155,19 +155,34 @@ Or add through Xcode: `File` > `Add Package Dependencies` > Enter URL:
 https://github.com/DebugSwift/DebugSwift
 ```
 
+> ⚠️ **Keep DebugSwift out of Release builds:** With Swift Package Manager, `#if DEBUG` alone prevents DebugSwift from running at runtime, but Xcode still links the package into the Release binary if it is attached to the Release target.
+
+- **Xcode:** Use separate App Store (`MyApp`) and Debug (`MyApp_Debug`) targets/schemes, and link `DebugSwift` only to the Debug target.
+- **XcodeGen:** Share settings via `targetTemplates` and attach `DebugSwift` only to the debug target:
+
+```yaml
+targets:
+  MyApp:
+    templates: [MyAppBase]
+  MyApp_Debug:
+    templates: [MyAppBase]
+    dependencies:
+      - package: DebugSwift
+```
+
 ### 🎯 CocoaPods
 
 #### Option 1: Source Distribution (Standard)
-Add to your `Podfile`:
+Add to your `Podfile` (scoped to `Debug` so it is excluded from Release builds):
 
 ```ruby
-pod 'DebugSwift'
+pod 'DebugSwift', :configurations => ['Debug']
 ```
 
 > ⚠️ **Note:** CocoaPods Trunk hosts releases up to **0.4.0** only. Newer 1.x releases are **not** published to Trunk, so the line above will install 0.4.0, whose API differs from the one documented in this README (1.x). To install the latest release via CocoaPods, reference the Git tag:
 
 ```ruby
-pod 'DebugSwift', :git => 'https://github.com/DebugSwift/DebugSwift.git', :tag => '1.21.0'
+pod 'DebugSwift', :git => 'https://github.com/DebugSwift/DebugSwift.git', :tag => '1.21.0', :configurations => ['Debug']
 ```
 
 #### Option 2: Prebuilt Binary Distribution (Faster Builds) ⚡
@@ -201,19 +216,24 @@ DebugSwift **fully supports Apple Silicon Macs** with native arm64 simulator bui
 
 ### Basic Setup
 
+Gate imports, properties, and setup with `#if DEBUG && canImport(DebugSwift)` so Release targets compile cleanly without linking DebugSwift:
+
 ```swift
+#if DEBUG && canImport(DebugSwift)
 import DebugSwift
+#endif
 
 @main
 class AppDelegate: UIResponder, UIApplicationDelegate {
+    #if DEBUG && canImport(DebugSwift)
     private let debugSwift = DebugSwift()
+    #endif
     
     func application(
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {
-        
-        #if DEBUG
+        #if DEBUG && canImport(DebugSwift)
         debugSwift.setup()
         // debugSwift.setup(disable: [.leaksDetector])
         debugSwift.show()
@@ -227,19 +247,19 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 ### Shake to Toggle (Optional)
 
 ```swift
+#if DEBUG && canImport(DebugSwift)
 extension UIWindow {
     open override func motionEnded(_ motion: UIEvent.EventSubtype, with event: UIEvent?) {
         super.motionEnded(motion, with: event)
         
-        #if DEBUG
         if motion == .motionShake {
             if let appDelegate = UIApplication.shared.delegate as? AppDelegate {
                 appDelegate.debugSwift.toggle()
             }
         }
-        #endif
     }
 }
+#endif
 ```
 
 ### Open Debugger Programmatically
@@ -247,11 +267,10 @@ extension UIWindow {
 You can get the debug menu as a standalone `UIViewController` and present it however you like — push, present modally, embed in your own navigation. No floating ball required.
 
 ```swift
+#if DEBUG && canImport(DebugSwift)
 // 1. Setup (without floating ball)
-#if DEBUG
 DebugSwift().setup()
 // Don't call .show() — no floating ball will appear
-#endif
 
 // 2. Get the debug view controller and present it yourself
 let debugVC = DebugSwift.debugViewController()
@@ -262,6 +281,7 @@ navigationController?.pushViewController(debugVC, animated: true)
 // Or present modally
 let nav = UINavigationController(rootViewController: debugVC)
 present(nav, animated: true)
+#endif
 ```
 
 #### SwiftUI
@@ -269,6 +289,7 @@ present(nav, animated: true)
 Wrap in a `UINavigationController` so the close button and dark nav bar match the FloatingView experience:
 
 ```swift
+#if DEBUG && canImport(DebugSwift)
 struct DebugViewControllerRepresentable: UIViewControllerRepresentable {
     let onDismiss: () -> Void
 
@@ -319,6 +340,17 @@ Button("Open Debugger") {
     DebugViewControllerRepresentable(onDismiss: { showDebugger = false })
         .ignoresSafeArea()
 }
+#endif
+```
+
+### Verify Release Builds
+
+Before shipping to the App Store, check your `.xcarchive` (expect 0 matches) or add the `find` + `otool` checks as a Run Script Build Phase on your Release target:
+
+```bash
+find "MyApp.xcarchive/Products/Applications/MyApp.app" -iname "*DebugSwift*"
+otool -ov "MyApp.xcarchive/Products/Applications/MyApp.app/MyApp" | grep -i "DebugSwift"
+nm "MyApp.xcarchive/dSYMs/MyApp.app.dSYM/Contents/Resources/DWARF/MyApp" | grep -i "10DebugSwift"
 ```
 
 ## 🔧 Troubleshooting
