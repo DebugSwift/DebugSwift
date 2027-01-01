@@ -30,15 +30,6 @@ jobs:
     - name: Checkout
       uses: actions/checkout@v6
 
-    - name: Extract previous tag
-      id: previous_tag
-      run: |
-        tag=$(gh api repos/${{ github.repository }}/releases/latest --jq '.tag_name' 2>/dev/null || echo "")
-        echo "PREVIOUS_TAG=$tag" >> $GITHUB_OUTPUT
-        echo "Previous tag: $tag"
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
     - name: Extract version from tag
       id: extract_version
       run: |
@@ -70,66 +61,6 @@ jobs:
         # The commit will be made separately if needed
         echo "Podspec updated to version $VERSION for manual release"
         echo "Skipping commit for manual release workflow"
-      
-    - name: Generate Release Notes
-      id: generate_notes
-      run: |
-        echo "📝 Generating release notes from merged PRs..."
-        
-        # Get the last release tag
-        LAST_RELEASE="${{ steps.previous_tag.outputs.PREVIOUS_TAG }}"
-        
-        if [ -z "$LAST_RELEASE" ]; then
-          echo "No previous release found, using first commit"
-          LAST_RELEASE=$(git rev-list --max-parents=0 HEAD)
-        fi
-        
-        echo "Getting PRs merged between: $LAST_RELEASE and HEAD"
-        
-        # Get all merge commits between the last release and HEAD
-        MERGE_COMMITS=$(git log $LAST_RELEASE..HEAD --merges --pretty=format:"%s" | grep -oE '#[0-9]+' | sed 's/#//' | sort -u)
-        
-        if [ -z "$MERGE_COMMITS" ]; then
-          PR_LIST="- No PRs merged since last release"
-        else
-          # Fetch PR details for each PR number
-          PR_LIST=""
-          for pr_num in $MERGE_COMMITS; do
-            pr_details=$(gh pr view $pr_num --json number,title,author --jq '"- " + .title + " (#" + (.number|tostring) + ") by @" + .author.login' 2>/dev/null || echo "")
-            if [ -n "$pr_details" ]; then
-              PR_LIST="${PR_LIST}${pr_details}"$'\n'
-            fi
-          done
-          
-          # Remove trailing newline
-          PR_LIST=$(echo "$PR_LIST" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}')
-          
-          if [ -z "$PR_LIST" ]; then
-            PR_LIST="- No PRs merged since last release"
-          fi
-        fi
-        
-        echo "PR_LIST<<EOF" >> $GITHUB_OUTPUT
-        echo "$PR_LIST" >> $GITHUB_OUTPUT
-        echo "EOF" >> $GITHUB_OUTPUT
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-    - name: Create Release
-      id: create_release
-      uses: actions/create-release@v1
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      with:
-        tag_name: ${{ github.event.inputs.tag_name }}
-        release_name: ${{ github.event.inputs.release_name }}
-        body: |
-          **What's New:**
-          ${{ steps.generate_notes.outputs.PR_LIST }}
-          
-          ${{ steps.previous_tag.outputs.PREVIOUS_TAG && format('**Full changelog:** [{0}...{1}](https://github.com/{2}/compare/{0}...{1})', steps.previous_tag.outputs.PREVIOUS_TAG, github.event.inputs.tag_name, github.repository) || '**Initial release**' }}
-        draft: false
-        prerelease: ${{ github.event.inputs.is_prerelease == 'true' }}
 
     - name: Build Static Libraries
       run: |
@@ -290,14 +221,36 @@ jobs:
         echo "✅ Build completed successfully!"
         ls -la XCFramework/
 
-    - name: Upload Static Libraries to Release
-      uses: actions/upload-release-asset@v1
+    - name: Create GitHub Release
       env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      with:
-        upload_url: ${{ steps.create_release.outputs.upload_url }}
-        asset_path: ./XCFramework/DebugSwift-StaticLibraries.zip
-        asset_name: DebugSwift-StaticLibraries.zip
-        asset_content_type: application/zip
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        TAG_NAME: ${{ github.event.inputs.tag_name }}
+        RELEASE_NAME: ${{ github.event.inputs.release_name }}
+        IS_PRERELEASE: ${{ github.event.inputs.is_prerelease }}
+      run: |
+        ASSET_PATH="XCFramework/DebugSwift-StaticLibraries.zip"
+        if [ ! -f "$ASSET_PATH" ]; then
+          echo "❌ Static Libraries package not found"
+          ls -la XCFramework/
+          exit 1
+        fi
 
- 
+        PREV_TAG=$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq '.tag_name' 2>/dev/null || echo "")
+
+        ARGS=(
+          "$TAG_NAME"
+          "$ASSET_PATH"
+          --target "$GITHUB_SHA"
+          --title "$RELEASE_NAME"
+          --generate-notes
+        )
+
+        if [ "$IS_PRERELEASE" = "true" ]; then
+          ARGS+=(--prerelease)
+        fi
+
+        if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "$TAG_NAME" ]; then
+          ARGS+=(--notes-start-tag "$PREV_TAG")
+        fi
+
+        gh release create "${ARGS[@]}"
