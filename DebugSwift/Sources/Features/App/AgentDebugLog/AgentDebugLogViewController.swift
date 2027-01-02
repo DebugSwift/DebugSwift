@@ -253,6 +253,14 @@ final class AgentDebugLogViewController: BaseController {
     }
 
     @objc private func shareTapped() {
+        Task { [weak self] in
+            await self?.log.flush()
+            guard let self, self.viewIfLoaded?.window != nil, self.presentedViewController == nil else { return }
+            self.presentLog()
+        }
+    }
+
+    private func presentLog() {
         let path = log.currentLogPath().path
         let url = URL(fileURLWithPath: path)
         let activityVC: UIActivityViewController

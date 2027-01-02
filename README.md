@@ -830,6 +830,8 @@ After enabled, the Session History menu appears in the top toolbar. DebugSwift s
 debugSwift.setup(enableBetaFeatures: [.agentDebugLog])
 ```
 
+DebugSwift writes entries in order on a background queue. A direct file copy may miss pending entries. Use **Share log file** to wait for earlier writes before sharing.
+
 ### Network Breakpoints (Beta)
 
 ⚠️ **Beta Feature**: Network breakpoints are experimental and must be enabled explicitly.
