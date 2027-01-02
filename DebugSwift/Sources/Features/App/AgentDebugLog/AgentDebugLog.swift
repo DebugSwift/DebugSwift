@@ -16,7 +16,7 @@ import Foundation
 /// Path resolution: `AGENT_DEBUG_LOG_PATH` env var when set, otherwise
 /// `Documents/agent-debug.ndjson`.
 final class AgentDebugLog: @unchecked Sendable {
-    static let shared = AgentDebugLog()
+    static let shared = AgentDebugLog(append: appendLine)
 
     // MARK: - Configuration
 
@@ -45,29 +45,32 @@ final class AgentDebugLog: @unchecked Sendable {
 
     // MARK: - State
 
-    private let lock = NSLock()
-    private nonisolated(unsafe) var isEnabled = false
-    private nonisolated(unsafe) var eventListenerToken: UUID?
-    private nonisolated(unsafe) var mirrorTimer: DispatchSourceTimer?
-    private nonisolated(unsafe) var lastSeenConsoleCount = 0
-    private nonisolated(unsafe) var lastSeenStderrCount = 0
+    private let queue = DispatchQueue(label: "com.debugswift.agentdebuglog", qos: .utility)
+    private let append: @Sendable (String, URL) -> Void
+    @MainActor private var eventListenerToken: UUID?
+    @MainActor private var mirrorTimer: DispatchSourceTimer?
 
-    private init() {
-        // Singleton.
+    // Lifecycle changes on main, while the mirror checks the ID on the log queue.
+    private let lock = NSLock()
+    private var captureID: UUID?
+
+    // Only accessed on the serial log queue.
+    private var lastSeenConsoleCount = 0
+    private var lastSeenStderrCount = 0
+
+    init(append: @escaping @Sendable (String, URL) -> Void) {
+        self.append = append
     }
 
     // MARK: - Lifecycle
 
     /// Enables aggregation. Idempotent. Records a lifecycle entry so the
     /// agent can see when capture started.
+    @MainActor
     func enable() {
-        lock.lock()
-        if isEnabled {
-            lock.unlock()
-            return
-        }
-        isEnabled = true
-        lock.unlock()
+        guard !enabled else { return }
+        let id = UUID()
+        lock.withLock { captureID = id }
 
         record(
             kind: .lifecycle,
@@ -77,7 +80,9 @@ final class AgentDebugLog: @unchecked Sendable {
         )
 
         let token = EventBusSubscriber.shared.subscribe { [weak self] event in
-            self?.record(
+            // EventBus delivers on main, possibly after the listener was removed.
+            guard let self, self.isCurrentCapture(id) else { return }
+            self.record(
                 kind: .event,
                 location: "EventBus",
                 message: event.summary,
@@ -89,19 +94,20 @@ final class AgentDebugLog: @unchecked Sendable {
         }
         eventListenerToken = token
 
-        startConsoleMirror()
+        startConsoleMirror(id: id)
     }
 
     /// Disables aggregation. Idempotent. Records a lifecycle entry so the
     /// agent can see when capture stopped.
+    @MainActor
     func disable() {
-        lock.lock()
+        guard enabled else { return }
+        lock.withLock { captureID = nil }
+
         if let token = eventListenerToken {
             EventBusSubscriber.shared.unsubscribe(token)
         }
         eventListenerToken = nil
-        isEnabled = false
-        lock.unlock()
 
         stopConsoleMirror()
 
@@ -113,9 +119,11 @@ final class AgentDebugLog: @unchecked Sendable {
     }
 
     var enabled: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return isEnabled
+        lock.withLock { captureID != nil }
+    }
+
+    private func isCurrentCapture(_ id: UUID) -> Bool {
+        lock.withLock { captureID == id }
     }
 
     // MARK: - Path resolution
@@ -178,7 +186,7 @@ final class AgentDebugLog: @unchecked Sendable {
 
     // MARK: - Recording
 
-    /// Appends a single NDJSON line to the resolved log file.
+    /// Snapshot the payload and destination before enqueueing an NDJSON line.
     func record(
         kind: Kind,
         location: String,
@@ -187,6 +195,22 @@ final class AgentDebugLog: @unchecked Sendable {
         hypothesisId: String = "",
         runId: String = "debugswift"
     ) {
+        guard let line = makeLine(
+            kind: kind, location: location, message: message, data: data,
+            hypothesisId: hypothesisId, runId: runId
+        ) else { return }
+        let url = currentLogPath()
+        queue.async { [append] in append(line, url) }
+    }
+
+    private func makeLine(
+        kind: Kind,
+        location: String,
+        message: String,
+        data: [String: Any],
+        hypothesisId: String = "",
+        runId: String = "debugswift"
+    ) -> String? {
         let env = ProcessInfo.processInfo.environment
         let sessionId = env["AGENT_DEBUG_SESSION_ID"] ?? ""
         var payload: [String: Any] = [
@@ -204,24 +228,14 @@ final class AgentDebugLog: @unchecked Sendable {
 
         guard JSONSerialization.isValidJSONObject(payload),
               let lineData = try? JSONSerialization.data(withJSONObject: payload),
-              var line = String(data: lineData, encoding: .utf8) else {
-            return
+              let line = String(data: lineData, encoding: .utf8) else {
+            return nil
         }
-        line += "\n"
-
-        let url = currentLogPath()
-
-        appendLine(line, to: url)
+        return line + "\n"
     }
 
-    private static let writeLock = NSLock()
-
-    /// Appends a single UTF-8 line to `url`, creating the file if needed.
-    /// Serialized so concurrent callers never interleave or truncate.
-    private func appendLine(_ line: String, to url: URL) {
-        Self.writeLock.lock()
-        defer { Self.writeLock.unlock() }
-
+    /// Called only on the serial log queue.
+    private static func appendLine(_ line: String, to url: URL) {
         let fileManager = FileManager.default
         if !fileManager.fileExists(atPath: url.path) {
             guard let data = line.data(using: .utf8) else { return }
@@ -251,64 +265,94 @@ final class AgentDebugLog: @unchecked Sendable {
         try? handle.close()
     }
 
-    /// Clears the log file.
-    func clear() {
+    /// Clear the file and skip console output buffered before the request.
+    @MainActor
+    func clear() async throws {
         let url = currentLogPath()
-        try? FileManager.default.removeItem(at: url)
+        let consoleCount = ConsoleOutput.shared.getPrintAndNSLogOutput().count
+        let stderrCount = ConsoleOutput.shared.getErrorOutput().count
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            queue.async { [self] in
+                do {
+                    try FileManager.default.removeItem(at: url)
+                } catch CocoaError.fileNoSuchFile {
+                    // Clearing an absent file still advances the mirror cursors.
+                } catch {
+                    continuation.resume(throwing: error)
+                    return
+                }
+                lastSeenConsoleCount = consoleCount
+                lastSeenStderrCount = stderrCount
+                continuation.resume()
+            }
+        }
     }
 
-    /// Reads the raw NDJSON contents.
-    func contents() -> String {
+    /// Check the file after all earlier appends and clears have completed.
+    func logFileURLForSharing() async -> URL? {
         let url = currentLogPath()
-        return (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        return await onLogQueue {
+            FileManager.default.fileExists(atPath: url.path) ? url : nil
+        }
+    }
+
+    func flush() async {
+        await onLogQueue {}
+    }
+
+    func contents() async -> String {
+        let url = currentLogPath()
+        return await onLogQueue { (try? String(contentsOf: url, encoding: .utf8)) ?? "" }
+    }
+
+    private func onLogQueue<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { continuation in
+            queue.async { continuation.resume(returning: work()) }
+        }
     }
 
     // MARK: - Console mirror
 
-    private func startConsoleMirror() {
-        let queue = DispatchQueue(label: "com.debugswift.agentdebuglog.mirror", qos: .utility)
+    @MainActor
+    private func startConsoleMirror(id: UUID) {
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + 2, repeating: 2)
-        timer.setEventHandler { [weak self] in
-            self?.mirrorConsoleOnce()
+        timer.setEventHandler { @Sendable [weak self] in
+            self?.mirrorConsoleOnce(id: id)
         }
         timer.resume()
         mirrorTimer = timer
     }
 
+    @MainActor
     private func stopConsoleMirror() {
         mirrorTimer?.cancel()
         mirrorTimer = nil
     }
 
-    private func mirrorConsoleOnce() {
+    private func mirrorConsoleOnce(id: UUID) {
         let console = ConsoleOutput.shared.getPrintAndNSLogOutput()
         let stderr = ConsoleOutput.shared.getErrorOutput()
 
-        if console.count > lastSeenConsoleCount {
-            let start = max(0, lastSeenConsoleCount)
-            for line in console[start..<console.count] {
-                record(
-                    kind: .console,
-                    location: "ConsoleOutput",
-                    message: line,
-                    data: ["source": "stdout"]
-                )
+        // Append inline on the log queue. Re-enqueueing a sample could put it
+        // behind a clear that arrived while the mirror was running.
+        for message in console.dropFirst(lastSeenConsoleCount) {
+            guard isCurrentCapture(id) else { return }
+            if let line = makeLine(
+                kind: .console, location: "ConsoleOutput", message: message, data: ["source": "stdout"]
+            ) {
+                append(line, currentLogPath())
             }
-            lastSeenConsoleCount = console.count
+            lastSeenConsoleCount += 1
         }
-
-        if stderr.count > lastSeenStderrCount {
-            let start = max(0, lastSeenStderrCount)
-            for line in stderr[start..<stderr.count] {
-                record(
-                    kind: .stderr,
-                    location: "StderrCapture",
-                    message: line,
-                    data: ["source": "stderr"]
-                )
+        for message in stderr.dropFirst(lastSeenStderrCount) {
+            guard isCurrentCapture(id) else { return }
+            if let line = makeLine(
+                kind: .stderr, location: "StderrCapture", message: message, data: ["source": "stderr"]
+            ) {
+                append(line, currentLogPath())
             }
-            lastSeenStderrCount = stderr.count
+            lastSeenStderrCount += 1
         }
     }
 }

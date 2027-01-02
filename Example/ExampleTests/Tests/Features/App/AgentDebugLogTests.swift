@@ -9,6 +9,7 @@
 import XCTest
 @testable import DebugSwift
 
+@MainActor
 final class AgentDebugLogTests: XCTestCase {
 
     // MARK: - Helpers
@@ -18,17 +19,21 @@ final class AgentDebugLogTests: XCTestCase {
         let url = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("agent-debug-\(UUID().uuidString).ndjson")
         setenv("AGENT_DEBUG_LOG_PATH", url.path, 1)
+        addTeardownBlock {
+            await AgentDebugLog.shared.disable()
+            await AgentDebugLog.shared.flush()
+            try? FileManager.default.removeItem(at: url)
+        }
         return url
     }
 
-    private func clearEnv() {
+    private nonisolated func clearEnv() {
         unsetenv("AGENT_DEBUG_LOG_PATH")
         unsetenv("AGENT_DEBUG_SESSION_ID")
     }
 
     override func tearDown() {
         clearEnv()
-        AgentDebugLog.shared.disable()
         super.tearDown()
     }
 
@@ -56,7 +61,7 @@ final class AgentDebugLogTests: XCTestCase {
 
     // MARK: - NDJSON recording
 
-    func testRecord_writesNDJSONLine_withExpectedSchema() throws {
+    func testRecord_writesNDJSONLine_withExpectedSchema() async throws {
         // Given
         let url = withHostLogPath()
         setenv("AGENT_DEBUG_SESSION_ID", "sess-123", 1)
@@ -72,6 +77,7 @@ final class AgentDebugLogTests: XCTestCase {
         )
 
         // Then
+        await AgentDebugLog.shared.flush()
         let raw = try String(contentsOf: url, encoding: .utf8)
         let lines = raw.split(separator: "\n", omittingEmptySubsequences: true)
         XCTAssertEqual(lines.count, 1, "expected exactly one NDJSON line")
@@ -91,7 +97,7 @@ final class AgentDebugLogTests: XCTestCase {
         XCTAssertEqual(data["status"] as? String, "200")
     }
 
-    func testRecord_appendsMultipleLines() throws {
+    func testRecord_appendsMultipleLines() async throws {
         // Given
         let url = withHostLogPath()
 
@@ -105,6 +111,7 @@ final class AgentDebugLogTests: XCTestCase {
         }
 
         // Then
+        await AgentDebugLog.shared.flush()
         let raw = try String(contentsOf: url, encoding: .utf8)
         let lines = raw.split(separator: "\n", omittingEmptySubsequences: true)
         XCTAssertEqual(lines.count, 5)
@@ -114,7 +121,7 @@ final class AgentDebugLogTests: XCTestCase {
         }
     }
 
-    func testRecord_omitsDataField_whenEmpty() throws {
+    func testRecord_omitsDataField_whenEmpty() async throws {
         // Given
         let url = withHostLogPath()
 
@@ -126,6 +133,7 @@ final class AgentDebugLogTests: XCTestCase {
         )
 
         // Then
+        await AgentDebugLog.shared.flush()
         let raw = try String(contentsOf: url, encoding: .utf8)
         let json = try XCTUnwrap(JSONSerialization.jsonObject(
             with: Data(raw.utf8)
@@ -135,7 +143,7 @@ final class AgentDebugLogTests: XCTestCase {
 
     // MARK: - Enable / Disable lifecycle
 
-    func testEnable_startsCapture_andEmitsLifecycleEntry() throws {
+    func testEnable_startsCapture_andEmitsLifecycleEntry() async throws {
         // Given
         let url = withHostLogPath()
         AgentDebugLog.shared.disable()
@@ -145,11 +153,12 @@ final class AgentDebugLogTests: XCTestCase {
 
         // Then
         XCTAssertTrue(AgentDebugLog.shared.enabled)
+        await AgentDebugLog.shared.flush()
         let raw = try String(contentsOf: url, encoding: .utf8)
         XCTAssertTrue(raw.contains("agent debug log capture started"))
     }
 
-    func testEnable_isIdempotent_onlyOneLifecycleStartEntry() throws {
+    func testEnable_isIdempotent_onlyOneLifecycleStartEntry() async throws {
         // Given
         let url = withHostLogPath()
         AgentDebugLog.shared.disable()
@@ -159,6 +168,7 @@ final class AgentDebugLogTests: XCTestCase {
         AgentDebugLog.shared.enable()
 
         // Then — only one "capture started" entry is written
+        await AgentDebugLog.shared.flush()
         let raw = try String(contentsOf: url, encoding: .utf8)
         let startCount = raw.components(separatedBy: "capture started").count - 1
         XCTAssertEqual(startCount, 1)
@@ -168,14 +178,37 @@ final class AgentDebugLogTests: XCTestCase {
 
     // MARK: - EventBus integration
 
-    func testEnable_subscribesToEventBus() throws {
+    func testPublishAndDisable_doNotWaitForBlockedAppend() async {
+        let release = DispatchSemaphore(value: 0)
+        let entered = expectation(description: "first event reached the writer")
+        let second = expectation(description: "second event appended")
+        let stopped = expectation(description: "capture stopped")
+        let log = AgentDebugLog { line, _ in
+            XCTAssertFalse(Thread.isMainThread)
+            if line.contains("first-event") {
+                entered.fulfill()
+                XCTAssertEqual(release.wait(timeout: .now() + 5), .success)
+            } else if line.contains("second-event") {
+                second.fulfill()
+            } else if line.contains("capture stopped") {
+                stopped.fulfill()
+            }
+        }
+        log.enable()
+        EventBusSubscriber.shared.publish(DebugEvent(timestamp: Date(), domain: .network, summary: "first-event"))
+        await fulfillment(of: [entered], timeout: 2)
+
+        // The first append cannot finish until both main-actor calls return.
+        EventBusSubscriber.shared.publish(DebugEvent(timestamp: Date(), domain: .network, summary: "second-event"))
+        log.disable()
+        release.signal()
+        await log.flush()
+        await fulfillment(of: [second, stopped], timeout: 2, enforceOrder: true)
+    }
+
+    func testEnable_subscribesToEventBus() async throws {
         // Given
         let url = withHostLogPath()
-
-        // Sanity: direct record works at this path
-        AgentDebugLog.shared.record(kind: .event, location: "sanity", message: "SANITY-OK")
-        let sanityRaw = try String(contentsOf: url, encoding: .utf8)
-        XCTAssertTrue(sanityRaw.contains("SANITY-OK"), "direct record must write to env path. sanity=\n\(sanityRaw)")
 
         // Force a clean enable so we always subscribe a fresh listener.
         AgentDebugLog.shared.disable()
@@ -189,6 +222,7 @@ final class AgentDebugLogTests: XCTestCase {
         ))
 
         // Then — the event shows up in the NDJSON file
+        await AgentDebugLog.shared.flush()
         let data = try Data(contentsOf: url)
         // JSONSerialization escapes forward slashes as \/, so search for
         // a substring without slashes.
@@ -198,7 +232,7 @@ final class AgentDebugLogTests: XCTestCase {
         XCTAssertTrue(containsEvent, "event bus event must be logged. bytes=\(data.count) raw=\n\(raw)")
     }
 
-    func testDisable_unsubscribesFromEventBus() throws {
+    func testDisable_unsubscribesFromEventBus() async throws {
         // Given
         let url = withHostLogPath()
         AgentDebugLog.shared.enable()
@@ -212,32 +246,132 @@ final class AgentDebugLogTests: XCTestCase {
         ))
 
         // Then — the event is NOT in the NDJSON file
+        await AgentDebugLog.shared.flush()
         let raw = try String(contentsOf: url, encoding: .utf8)
         XCTAssertFalse(raw.contains("should-not-appear"))
     }
 
+    func testRestart_ignoresEventAlreadyDispatchedToMain() async {
+        _ = withHostLogPath()
+        let log = AgentDebugLog.shared
+        log.enable()
+
+        // Keep main occupied until publish has snapshotted the old listener.
+        let published = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            EventBusSubscriber.shared.publish(DebugEvent(timestamp: Date(), domain: .network, summary: "old-event"))
+            published.signal()
+        }
+        XCTAssertEqual(published.wait(timeout: .now() + 2), .success)
+        log.disable()
+        log.enable()
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        EventBusSubscriber.shared.publish(DebugEvent(timestamp: Date(), domain: .network, summary: "new-event"))
+
+        let contents = await log.contents()
+        XCTAssertFalse(contents.contains("old-event"))
+        XCTAssertTrue(contents.contains("new-event"))
+    }
+
     // MARK: - clear / contents
 
-    func testClear_removesLogFile() throws {
+    func testClear_removesLogFile() async throws {
         // Given
         let url = withHostLogPath()
         AgentDebugLog.shared.record(kind: .event, location: "x", message: "y")
+        await AgentDebugLog.shared.flush()
         XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
 
         // When
-        AgentDebugLog.shared.clear()
+        try await AgentDebugLog.shared.clear()
 
         // Then
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
     }
 
-    func testContents_returnsFileText() {
+    func testClear_propagatesDeletionErrors() async throws {
+        let file = withHostLogPath()
+        try Data().write(to: file)
+        // A regular file cannot serve as the parent directory of the log.
+        setenv("AGENT_DEBUG_LOG_PATH", file.appendingPathComponent("log.ndjson").path, 1)
+
+        do {
+            try await AgentDebugLog.shared.clear()
+            XCTFail("Clearing an invalid path should fail")
+        } catch {
+            XCTAssertNotEqual((error as NSError).code, CocoaError.fileNoSuchFile.rawValue)
+        }
+    }
+
+    func testSharing_waitsForAppendAndReturnsNilAfterClear() async throws {
+        let url = withHostLogPath()
+        let log = AgentDebugLog.shared
+        log.record(kind: .event, location: "test", message: "share")
+        let existing = await log.logFileURLForSharing()
+        XCTAssertEqual(existing, url)
+
+        try await log.clear()
+        try await log.clear()
+        let missing = await log.logFileURLForSharing()
+        XCTAssertNil(missing)
+    }
+
+    func testClear_ordersPendingAppendsAndRead() async throws {
+        _ = withHostLogPath()
+        let log = AgentDebugLog.shared
+        log.record(kind: .event, location: "test", message: "before-clear")
+        try await log.clear()
+        log.record(kind: .event, location: "test", message: "after-clear")
+
+        let contents = await log.contents()
+        XCTAssertFalse(contents.contains("before-clear"))
+        XCTAssertTrue(contents.contains("after-clear"))
+    }
+
+    func testClear_doesNotReplayUnmirroredOutputAfterRestart() async throws {
+        _ = withHostLogPath()
+        let entered = expectation(description: "writer blocked")
+        let mirrored = expectation(description: "new output mirrored")
+        let release = DispatchSemaphore(value: 0)
+        let before = UUID().uuidString
+        let after = UUID().uuidString
+        let log = AgentDebugLog { line, _ in
+            if line.contains("slow-event") {
+                entered.fulfill()
+                XCTAssertEqual(release.wait(timeout: .now() + 5), .success)
+            }
+            XCTAssertFalse(line.contains(before))
+            if line.contains(after) { mirrored.fulfill() }
+        }
+        defer {
+            log.disable()
+            ConsoleOutput.shared.removeAllPrintAndNSLogOutput(before)
+            ConsoleOutput.shared.removeAllPrintAndNSLogOutput(after)
+        }
+        log.enable()
+        EventBusSubscriber.shared.publish(DebugEvent(timestamp: Date(), domain: .network, summary: "slow-event"))
+        await fulfillment(of: [entered], timeout: 2)
+        ConsoleOutput.shared.addPrintAndNSLogOutput(before)
+        log.disable()
+        release.signal()
+        try await log.clear()
+
+        log.enable()
+        ConsoleOutput.shared.addPrintAndNSLogOutput(after)
+        await fulfillment(of: [mirrored], timeout: 5)
+        log.disable()
+        await log.flush()
+    }
+
+    func testContents_returnsFileText() async {
         // Given
         let url = withHostLogPath()
         AgentDebugLog.shared.record(kind: .event, location: "loc", message: "hello")
 
         // Then
-        let contents = AgentDebugLog.shared.contents()
+        let contents = await AgentDebugLog.shared.contents()
         XCTAssertTrue(contents.contains("hello"))
         _ = url
     }
