@@ -254,17 +254,15 @@ final class AgentDebugLogViewController: BaseController {
 
     @objc private func shareTapped() {
         Task { [weak self] in
-            await self?.log.flush()
+            let url = await self?.log.logFileURLForSharing()
             guard let self, self.viewIfLoaded?.window != nil, self.presentedViewController == nil else { return }
-            self.presentLog()
+            self.presentLog(at: url)
         }
     }
 
-    private func presentLog() {
-        let path = log.currentLogPath().path
-        let url = URL(fileURLWithPath: path)
+    private func presentLog(at url: URL?) {
         let activityVC: UIActivityViewController
-        if FileManager.default.fileExists(atPath: path) {
+        if let url {
             activityVC = UIActivityViewController(activityItems: [url], applicationActivities: nil)
         } else {
             activityVC = UIActivityViewController(
@@ -280,9 +278,18 @@ final class AgentDebugLogViewController: BaseController {
     }
 
     @objc private func clearTapped() {
-        log.clear()
-        showToast(message: "Log cleared")
-        refresh()
+        Task { [weak self, log] in
+            let message: String
+            do {
+                try await log.clear()
+                message = "Log cleared"
+            } catch {
+                message = "Could not clear log: \(error.localizedDescription)"
+            }
+            guard let self, self.viewIfLoaded?.window != nil, self.presentedViewController == nil else { return }
+            self.showToast(message: message)
+            self.refresh()
+        }
     }
 
     @objc private func refreshTapped() {

@@ -45,14 +45,18 @@ final class AgentDebugLog: @unchecked Sendable {
 
     // MARK: - State
 
-    private let lock = NSLock()
     private let queue = DispatchQueue(label: "com.debugswift.agentdebuglog", qos: .utility)
     private let append: @Sendable (String, URL) -> Void
+    @MainActor private var eventListenerToken: UUID?
+    @MainActor private var mirrorTimer: DispatchSourceTimer?
+
+    // Lifecycle changes on main, while the mirror checks the ID on the log queue.
+    private let lock = NSLock()
     private var captureID: UUID?
-    private nonisolated(unsafe) var eventListenerToken: UUID?
-    private nonisolated(unsafe) var mirrorTimer: DispatchSourceTimer?
-    private nonisolated(unsafe) var lastSeenConsoleCount = 0
-    private nonisolated(unsafe) var lastSeenStderrCount = 0
+
+    // Only accessed on the serial log queue.
+    private var lastSeenConsoleCount = 0
+    private var lastSeenStderrCount = 0
 
     init(append: @escaping @Sendable (String, URL) -> Void) {
         self.append = append
@@ -64,14 +68,9 @@ final class AgentDebugLog: @unchecked Sendable {
     /// agent can see when capture started.
     @MainActor
     func enable() {
-        lock.lock()
-        if captureID != nil {
-            lock.unlock()
-            return
-        }
+        guard !enabled else { return }
         let id = UUID()
-        captureID = id
-        lock.unlock()
+        lock.withLock { captureID = id }
 
         record(
             kind: .lifecycle,
@@ -81,9 +80,10 @@ final class AgentDebugLog: @unchecked Sendable {
         )
 
         let token = EventBusSubscriber.shared.subscribe { [weak self] event in
-            self?.record(
+            // EventBus delivers on main, possibly after the listener was removed.
+            guard let self, self.isCurrentCapture(id) else { return }
+            self.record(
                 kind: .event,
-                capture: id,
                 location: "EventBus",
                 message: event.summary,
                 data: [
@@ -101,13 +101,8 @@ final class AgentDebugLog: @unchecked Sendable {
     /// agent can see when capture stopped.
     @MainActor
     func disable() {
-        lock.lock()
-        guard captureID != nil else {
-            lock.unlock()
-            return
-        }
-        captureID = nil
-        lock.unlock()
+        guard enabled else { return }
+        lock.withLock { captureID = nil }
 
         if let token = eventListenerToken {
             EventBusSubscriber.shared.unsubscribe(token)
@@ -124,9 +119,11 @@ final class AgentDebugLog: @unchecked Sendable {
     }
 
     var enabled: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return captureID != nil
+        lock.withLock { captureID != nil }
+    }
+
+    private func isCurrentCapture(_ id: UUID) -> Bool {
+        lock.withLock { captureID == id }
     }
 
     // MARK: - Path resolution
@@ -192,13 +189,28 @@ final class AgentDebugLog: @unchecked Sendable {
     /// Snapshot the payload and destination before enqueueing an NDJSON line.
     func record(
         kind: Kind,
-        capture id: UUID? = nil,
         location: String,
         message: String,
         data: [String: Any] = [:],
         hypothesisId: String = "",
         runId: String = "debugswift"
     ) {
+        guard let line = makeLine(
+            kind: kind, location: location, message: message, data: data,
+            hypothesisId: hypothesisId, runId: runId
+        ) else { return }
+        let url = currentLogPath()
+        queue.async { [append] in append(line, url) }
+    }
+
+    private func makeLine(
+        kind: Kind,
+        location: String,
+        message: String,
+        data: [String: Any],
+        hypothesisId: String = "",
+        runId: String = "debugswift"
+    ) -> String? {
         let env = ProcessInfo.processInfo.environment
         let sessionId = env["AGENT_DEBUG_SESSION_ID"] ?? ""
         var payload: [String: Any] = [
@@ -216,19 +228,10 @@ final class AgentDebugLog: @unchecked Sendable {
 
         guard JSONSerialization.isValidJSONObject(payload),
               let lineData = try? JSONSerialization.data(withJSONObject: payload),
-              var line = String(data: lineData, encoding: .utf8) else {
-            return
+              let line = String(data: lineData, encoding: .utf8) else {
+            return nil
         }
-        line += "\n"
-
-        let url = currentLogPath()
-
-        // An event already dispatched to main or a cancelled timer can outlive
-        // its capture. Order admission with disable, without locking around I/O.
-        lock.lock()
-        defer { lock.unlock() }
-        if let id, id != captureID { return }
-        queue.async { [append, line] in append(line, url) }
+        return line + "\n"
     }
 
     /// Called only on the serial log queue.
@@ -262,41 +265,66 @@ final class AgentDebugLog: @unchecked Sendable {
         try? handle.close()
     }
 
-    /// Clears the log file.
-    func clear() {
+    /// Clear the file and skip console output buffered before the request.
+    @MainActor
+    func clear() async throws {
         let url = currentLogPath()
-        queue.async { try? FileManager.default.removeItem(at: url) }
-    }
-
-    /// Wait for earlier appends and clears without blocking the caller.
-    func flush() async {
-        await withCheckedContinuation { continuation in
-            queue.async { continuation.resume() }
+        let consoleCount = ConsoleOutput.shared.getPrintAndNSLogOutput().count
+        let stderrCount = ConsoleOutput.shared.getErrorOutput().count
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            queue.async { [self] in
+                do {
+                    try FileManager.default.removeItem(at: url)
+                } catch CocoaError.fileNoSuchFile {
+                    // Clearing an absent file still advances the mirror cursors.
+                } catch {
+                    continuation.resume(throwing: error)
+                    return
+                }
+                lastSeenConsoleCount = consoleCount
+                lastSeenStderrCount = stderrCount
+                continuation.resume()
+            }
         }
     }
 
-    /// Reads the raw NDJSON contents in order with appends and clears.
+    /// Check the file after all earlier appends and clears have completed.
+    func logFileURLForSharing() async -> URL? {
+        let url = currentLogPath()
+        return await onLogQueue {
+            FileManager.default.fileExists(atPath: url.path) ? url : nil
+        }
+    }
+
+    func flush() async {
+        await onLogQueue {}
+    }
+
     func contents() async -> String {
         let url = currentLogPath()
-        return await withCheckedContinuation { continuation in
-            queue.async {
-                continuation.resume(returning: (try? String(contentsOf: url, encoding: .utf8)) ?? "")
-            }
+        return await onLogQueue { (try? String(contentsOf: url, encoding: .utf8)) ?? "" }
+    }
+
+    private func onLogQueue<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { continuation in
+            queue.async { continuation.resume(returning: work()) }
         }
     }
 
     // MARK: - Console mirror
 
+    @MainActor
     private func startConsoleMirror(id: UUID) {
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + 2, repeating: 2)
-        timer.setEventHandler { [weak self] in
+        timer.setEventHandler { @Sendable [weak self] in
             self?.mirrorConsoleOnce(id: id)
         }
         timer.resume()
         mirrorTimer = timer
     }
 
+    @MainActor
     private func stopConsoleMirror() {
         mirrorTimer?.cancel()
         mirrorTimer = nil
@@ -306,32 +334,25 @@ final class AgentDebugLog: @unchecked Sendable {
         let console = ConsoleOutput.shared.getPrintAndNSLogOutput()
         let stderr = ConsoleOutput.shared.getErrorOutput()
 
-        if console.count > lastSeenConsoleCount {
-            let start = max(0, lastSeenConsoleCount)
-            for line in console[start..<console.count] {
-                record(
-                    kind: .console,
-                    capture: id,
-                    location: "ConsoleOutput",
-                    message: line,
-                    data: ["source": "stdout"]
-                )
+        // Append inline on the log queue. Re-enqueueing a sample could put it
+        // behind a clear that arrived while the mirror was running.
+        for message in console.dropFirst(lastSeenConsoleCount) {
+            guard isCurrentCapture(id) else { return }
+            if let line = makeLine(
+                kind: .console, location: "ConsoleOutput", message: message, data: ["source": "stdout"]
+            ) {
+                append(line, currentLogPath())
             }
-            lastSeenConsoleCount = console.count
+            lastSeenConsoleCount += 1
         }
-
-        if stderr.count > lastSeenStderrCount {
-            let start = max(0, lastSeenStderrCount)
-            for line in stderr[start..<stderr.count] {
-                record(
-                    kind: .stderr,
-                    capture: id,
-                    location: "StderrCapture",
-                    message: line,
-                    data: ["source": "stderr"]
-                )
+        for message in stderr.dropFirst(lastSeenStderrCount) {
+            guard isCurrentCapture(id) else { return }
+            if let line = makeLine(
+                kind: .stderr, location: "StderrCapture", message: message, data: ["source": "stderr"]
+            ) {
+                append(line, currentLogPath())
             }
-            lastSeenStderrCount = stderr.count
+            lastSeenStderrCount += 1
         }
     }
 }

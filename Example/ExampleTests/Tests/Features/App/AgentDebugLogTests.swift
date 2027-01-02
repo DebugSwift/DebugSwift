@@ -210,12 +210,6 @@ final class AgentDebugLogTests: XCTestCase {
         // Given
         let url = withHostLogPath()
 
-        // Sanity: direct record works at this path
-        AgentDebugLog.shared.record(kind: .event, location: "sanity", message: "SANITY-OK")
-        await AgentDebugLog.shared.flush()
-        let sanityRaw = try String(contentsOf: url, encoding: .utf8)
-        XCTAssertTrue(sanityRaw.contains("SANITY-OK"), "direct record must write to env path. sanity=\n\(sanityRaw)")
-
         // Force a clean enable so we always subscribe a fresh listener.
         AgentDebugLog.shared.disable()
         AgentDebugLog.shared.enable()
@@ -257,6 +251,30 @@ final class AgentDebugLogTests: XCTestCase {
         XCTAssertFalse(raw.contains("should-not-appear"))
     }
 
+    func testRestart_ignoresEventAlreadyDispatchedToMain() async {
+        _ = withHostLogPath()
+        let log = AgentDebugLog.shared
+        log.enable()
+
+        // Keep main occupied until publish has snapshotted the old listener.
+        let published = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            EventBusSubscriber.shared.publish(DebugEvent(timestamp: Date(), domain: .network, summary: "old-event"))
+            published.signal()
+        }
+        XCTAssertEqual(published.wait(timeout: .now() + 2), .success)
+        log.disable()
+        log.enable()
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        EventBusSubscriber.shared.publish(DebugEvent(timestamp: Date(), domain: .network, summary: "new-event"))
+
+        let contents = await log.contents()
+        XCTAssertFalse(contents.contains("old-event"))
+        XCTAssertTrue(contents.contains("new-event"))
+    }
+
     // MARK: - clear / contents
 
     func testClear_removesLogFile() async throws {
@@ -267,23 +285,84 @@ final class AgentDebugLogTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
 
         // When
-        AgentDebugLog.shared.clear()
+        try await AgentDebugLog.shared.clear()
 
         // Then
-        await AgentDebugLog.shared.flush()
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
     }
 
-    func testClear_ordersPendingAppendsAndRead() async {
+    func testClear_propagatesDeletionErrors() async throws {
+        let file = withHostLogPath()
+        try Data().write(to: file)
+        // A regular file cannot serve as the parent directory of the log.
+        setenv("AGENT_DEBUG_LOG_PATH", file.appendingPathComponent("log.ndjson").path, 1)
+
+        do {
+            try await AgentDebugLog.shared.clear()
+            XCTFail("Clearing an invalid path should fail")
+        } catch {
+            XCTAssertNotEqual((error as NSError).code, CocoaError.fileNoSuchFile.rawValue)
+        }
+    }
+
+    func testSharing_waitsForAppendAndReturnsNilAfterClear() async throws {
+        let url = withHostLogPath()
+        let log = AgentDebugLog.shared
+        log.record(kind: .event, location: "test", message: "share")
+        let existing = await log.logFileURLForSharing()
+        XCTAssertEqual(existing, url)
+
+        try await log.clear()
+        try await log.clear()
+        let missing = await log.logFileURLForSharing()
+        XCTAssertNil(missing)
+    }
+
+    func testClear_ordersPendingAppendsAndRead() async throws {
         _ = withHostLogPath()
         let log = AgentDebugLog.shared
         log.record(kind: .event, location: "test", message: "before-clear")
-        log.clear()
+        try await log.clear()
         log.record(kind: .event, location: "test", message: "after-clear")
 
         let contents = await log.contents()
         XCTAssertFalse(contents.contains("before-clear"))
         XCTAssertTrue(contents.contains("after-clear"))
+    }
+
+    func testClear_doesNotReplayUnmirroredOutputAfterRestart() async throws {
+        _ = withHostLogPath()
+        let entered = expectation(description: "writer blocked")
+        let mirrored = expectation(description: "new output mirrored")
+        let release = DispatchSemaphore(value: 0)
+        let before = UUID().uuidString
+        let after = UUID().uuidString
+        let log = AgentDebugLog { line, _ in
+            if line.contains("slow-event") {
+                entered.fulfill()
+                XCTAssertEqual(release.wait(timeout: .now() + 5), .success)
+            }
+            XCTAssertFalse(line.contains(before))
+            if line.contains(after) { mirrored.fulfill() }
+        }
+        defer {
+            log.disable()
+            ConsoleOutput.shared.removeAllPrintAndNSLogOutput(before)
+            ConsoleOutput.shared.removeAllPrintAndNSLogOutput(after)
+        }
+        log.enable()
+        EventBusSubscriber.shared.publish(DebugEvent(timestamp: Date(), domain: .network, summary: "slow-event"))
+        await fulfillment(of: [entered], timeout: 2)
+        ConsoleOutput.shared.addPrintAndNSLogOutput(before)
+        log.disable()
+        release.signal()
+        try await log.clear()
+
+        log.enable()
+        ConsoleOutput.shared.addPrintAndNSLogOutput(after)
+        await fulfillment(of: [mirrored], timeout: 5)
+        log.disable()
+        await log.flush()
     }
 
     func testContents_returnsFileText() async {
